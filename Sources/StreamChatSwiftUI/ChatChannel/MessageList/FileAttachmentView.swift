@@ -187,9 +187,13 @@ public struct FileAttachmentDisplayView: View {
                 Text(ChatFileLabel.detail(title, url: url, size: sizeString))
                     .font(fonts.footnote)
                     .lineLimit(1)
+                    // A narrow card (the message box on a small phone) keeps the size in
+                    // sight: the line shrinks a little before it is cut.
+                    .minimumScaleFactor(0.85)
                     .foregroundColor(Color(colors.textLowEmphasis))
             }
-            Spacer()
+            // The words take all the room the row has (a spacer after them cost 10 points).
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 

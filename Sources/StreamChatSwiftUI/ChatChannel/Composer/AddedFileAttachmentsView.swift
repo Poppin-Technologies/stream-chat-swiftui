@@ -31,7 +31,7 @@ public struct AddedFileAttachmentsView: View {
                 )
                 .padding(.leading, 12)
                 // The remove button stands on the card's top trailing corner.
-                .padding(.trailing, 28)
+                .padding(.trailing, 24)
                 .padding(.vertical, 10)
                 .frame(maxWidth: 300, alignment: .leading)
                 .background(Color(colors.fileCardSurface))
