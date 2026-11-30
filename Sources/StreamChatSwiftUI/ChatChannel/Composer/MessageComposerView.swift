@@ -471,6 +471,7 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
           currentHeight: textFieldHeight
         )
         .environment(\.composerTextStyles, viewModel.textStyles)
+        .environment(\.composerPasteTarget, viewModel.pasteTarget)
         .foregroundColor(Color(red: 0.57, green: 0.57, blue: 0.57))
         .accessibilityIdentifier("ComposerTextInputView")
         .accessibilityElement(children: .contain)

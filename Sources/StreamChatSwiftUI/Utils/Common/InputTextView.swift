@@ -152,7 +152,24 @@ class InputTextView: UITextView, AccessibilityView {
         }
     }
 
+    /// Poppin (2026-11-30): where a pasted file or picture goes (ComposerPaste.swift). Nil: the
+    /// field pastes words alone, as it always did.
+    var pasteTarget: ComposerPasteTarget?
+
+    /// Poppin (2026-11-30): a text field offers Paste for words alone. The chat's message box
+    /// offers it for a copied file or picture too, like Apple Messages.
+    override open func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        if action == #selector(paste(_:)), pasteTarget != nil, isEditable,
+           ComposerPaste.clipboardHoldsAnAttachment {
+            return true
+        }
+        return super.canPerformAction(action, withSender: sender)
+    }
+
     override open func paste(_ sender: Any?) {
+        if let pasteTarget, ComposerPaste.paste(into: pasteTarget) {
+            return
+        }
         super.paste(sender)
         handleTextChange()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in

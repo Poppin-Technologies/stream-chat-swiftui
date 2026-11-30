@@ -19,7 +19,9 @@ public struct AddedFileAttachmentsView: View {
     }
 
     public var body: some View {
-        VStack {
+        // Poppin (2026-11-30): a waiting file is the card of a sent one, inside the message box
+        // (Apple Messages' look): the same neutral surface, no border.
+        VStack(alignment: .leading, spacing: 6) {
             ForEach(0..<addedFileURLs.count, id: \.self) { i in
                 let url = addedFileURLs[i]
                 FileAttachmentDisplayView(
@@ -27,10 +29,13 @@ public struct AddedFileAttachmentsView: View {
                     title: url.lastPathComponent,
                     sizeString: url.sizeString
                 )
-                .padding(.all, 8)
-                .padding(.trailing, 8)
-                .background(Color(colors.background))
-                .roundWithBorder()
+                .padding(.leading, 12)
+                // The remove button stands on the card's top trailing corner.
+                .padding(.trailing, 28)
+                .padding(.vertical, 10)
+                .frame(maxWidth: 300, alignment: .leading)
+                .background(Color(colors.fileCardSurface))
+                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .id(url)
                 .overlay(
                     DiscardAttachmentButton(

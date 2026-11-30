@@ -697,7 +697,35 @@ open class MessageComposerViewModel: ObservableObject {
         }
         pickerState = .photos
     }
-    
+
+    /// Poppin (2026-11-30): where the message box hands a pasted file or picture
+    /// (ComposerPaste.swift). One object for the life of the draft.
+    public private(set) lazy var pasteTarget = ComposerPasteTarget { [weak self] item in
+        self?.takePasted(item)
+    }
+
+    /// Poppin (2026-11-30): what Paste in the message box brought. A file goes where a picked
+    /// file goes and a picture where a camera picture goes, so every limit on count and size
+    /// holds for a pasted one too.
+    public func takePasted(_ item: ComposerPastedItem) {
+        switch item {
+        case let .file(url):
+            withAnimation {
+                addedFileURLs.append(url)
+            }
+        case let .picture(url):
+            guard let image = UIImage(contentsOfFile: url.path) else { return }
+            let asset = preparedForUpload(
+                AddedAsset(image: image, id: UUID().uuidString, url: url, type: .image)
+            )
+            if canAddAttachment(with: asset.url, type: asset.type) {
+                withAnimation {
+                    addedAssets.append(asset)
+                }
+            }
+        }
+    }
+
     public func isImageSelected(with id: String) -> Bool {
         for image in addedAssets {
             if image.id == id {
