@@ -704,6 +704,11 @@ open class MessageComposerViewModel: ObservableObject {
         self?.takePasted(item)
     }
 
+    /// Poppin (2026-11-30): puts a view of the app's own in the keyboard's place under this
+    /// composer's field, and brings the keys back (ComposerKeyboardPanel.swift): Send Later's
+    /// time wheel. One object for the life of the composer.
+    public let keyboardPanel = ComposerKeyboardPanel()
+
     /// Poppin (2026-11-30): what Paste in the message box brought. A file goes where a picked
     /// file goes and a picture where a camera picture goes, so every limit on count and size
     /// holds for a pasted one too.

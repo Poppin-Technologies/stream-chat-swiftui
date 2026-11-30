@@ -61,6 +61,12 @@ public protocol ViewFactory: AnyObject {
     /// Later's time pill. The composer's view model rides in the environment.
     func makeComposerNoticeView(channelController: ChatChannelController) -> AnyView
 
+    /// One line of the app's own INSIDE the composer's input box, over the field and whatever
+    /// else the box holds (Poppin addition, 2026-11-30): Send Later's time pill, as Apple
+    /// Messages draws it. The line can say what the box itself shows while it stands there
+    /// (`composerBoxNote`). The composer's view model rides in the environment.
+    func makeComposerInputNoticeView(channelController: ChatChannelController) -> AnyView
+
     associatedtype ChannelListItemType: View
     /// Creates the channel list item.
     /// - Parameters:

@@ -76,6 +76,14 @@ class InputTextView: UITextView, AccessibilityView {
             name: NSNotification.Name(getStreamFirstResponderNotification),
             object: nil
         )
+        // Poppin (2026-11-30): for the panel in the keyboard's place (the end of this file).
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(keyboardFrameChanged(_:)),
+            name: UIResponder.keyboardDidChangeFrameNotification,
+            object: nil
+        )
+        addGestureRecognizer(panelTap)
     }
 
     open func setUpAppearance() {
@@ -175,5 +183,91 @@ class InputTextView: UITextView, AccessibilityView {
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
             self?.scrollToBottom()
         }
+    }
+
+    // MARK: - Poppin: a view of the app's own in the keyboard's place (2026-11-30)
+
+    /// The composer's panel object, told when the panel leaves by the field's own doing
+    /// (ComposerKeyboardPanel.swift).
+    weak var keyboardPanel: ComposerKeyboardPanel?
+
+    /// The keys' height as they last stood under a message field, so the panel takes exactly
+    /// their place and the message box does not move. Nil until a keyboard was shown.
+    private static var keyboardHeight: CGFloat?
+
+    private let panelTapDelegate = ComposerPanelTapDelegate()
+    /// On only while the panel stands: typing never meets it.
+    private lazy var panelTap: UITapGestureRecognizer = {
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tappedWhilePanelStands))
+        // The field's own taps (the caret, a selection) work beside this one.
+        tap.cancelsTouchesInView = false
+        tap.delegate = panelTapDelegate
+        tap.isEnabled = false
+        return tap
+    }()
+
+    @objc private func keyboardFrameChanged(_ note: Notification) {
+        // The keys' own height only: not the panel's, and not the bar a hardware keyboard leaves.
+        guard isFirstResponder, inputView == nil,
+              let frame = (note.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue,
+              frame.height > 200 else { return }
+        Self.keyboardHeight = frame.height
+    }
+
+    /// Puts `view` in the keyboard's place and takes the focus. False when the field cannot.
+    func showKeyboardPanel(_ view: UIView) -> Bool {
+        inputView = ComposerKeyboardPanelView(
+            content: view,
+            height: Self.keyboardHeight,
+            style: traitCollection.userInterfaceStyle
+        )
+        if isFirstResponder {
+            reloadInputViews()
+        } else if !becomeFirstResponder() {
+            inputView = nil
+            return false
+        }
+        panelTap.isEnabled = true
+        return true
+    }
+
+    /// The keys come back while the field has the focus.
+    func hideKeyboardPanel() {
+        guard inputView != nil else { return }
+        inputView = nil
+        panelTap.isEnabled = false
+        if isFirstResponder {
+            reloadInputViews()
+        }
+    }
+
+    /// A tap in the field while the panel stands there asks for the keys (Apple Messages).
+    @objc private func tappedWhilePanelStands() {
+        guard inputView != nil else { return }
+        hideKeyboardPanel()
+        keyboardPanel?.fieldClosedPanel()
+    }
+
+    @discardableResult
+    override open func resignFirstResponder() -> Bool {
+        let resigned = super.resignFirstResponder()
+        if resigned, inputView != nil {
+            // The panel left with the focus: the next focus brings the keys.
+            inputView = nil
+            panelTap.isEnabled = false
+            keyboardPanel?.fieldClosedPanel()
+        }
+        return resigned
+    }
+}
+
+/// Poppin (2026-11-30): lets the field's own gestures run beside the tap that brings the keys
+/// back from the panel.
+private final class ComposerPanelTapDelegate: NSObject, UIGestureRecognizerDelegate {
+    func gestureRecognizer(
+        _ gestureRecognizer: UIGestureRecognizer,
+        shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+    ) -> Bool {
+        true
     }
 }

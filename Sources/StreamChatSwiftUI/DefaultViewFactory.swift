@@ -1019,6 +1019,10 @@ extension ViewFactory {
     public func makeComposerNoticeView(channelController: ChatChannelController) -> AnyView {
       .init(EmptyView())
     }
+
+    public func makeComposerInputNoticeView(channelController: ChatChannelController) -> AnyView {
+      .init(EmptyView())
+    }
 }
 
 /// Default class conforming to `ViewFactory`, used throughout the SDK.

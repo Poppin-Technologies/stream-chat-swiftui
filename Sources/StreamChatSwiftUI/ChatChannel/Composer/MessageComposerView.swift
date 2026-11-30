@@ -308,6 +308,9 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
   @Injected(\.images) private var images
   @Injected(\.utils) private var utils
   
+  /// Poppin (2026-11-30): what the app's line inside the box says about the box (Send Later).
+  @State private var boxNote: ComposerBoxNote?
+
   var factory: Factory
   @Binding var text: String
   @Binding var selectedRangeLocation: Int
@@ -396,6 +399,15 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
     return utils.composerConfig.composerPlaceholder?(viewModel.channelController.channel) ?? randomMessage
   }
 
+  /// Poppin (2026-11-30): the app's line inside the box names what the next plain send does
+  /// ("Send Later"). A reply being written keeps its own word.
+  private var hint: String {
+    if quotedMessage.wrappedValue == nil, let note = boxNote {
+      return note.hint
+    }
+    return idlePlaceholder
+  }
+
   public var body: some View {
     VStack {
       if let quotedMessage = quotedMessage.wrappedValue, !utils.messageListConfig.replyThreadEnabled {
@@ -465,13 +477,14 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
           text: $text,
           height: $textHeight,
           selectedRangeLocation: $selectedRangeLocation,
-          placeholder: isInCooldown ? L10n.Composer.Placeholder.slowMode : viewModel.composerCommand?.id == "/giphy" ? "Search a term" : idlePlaceholder,
+          placeholder: isInCooldown ? L10n.Composer.Placeholder.slowMode : viewModel.composerCommand?.id == "/giphy" ? "Search a term" : hint,
           editable: !isInCooldown,
           maxMessageLength: maxMessageLength,
           currentHeight: textFieldHeight
         )
         .environment(\.composerTextStyles, viewModel.textStyles)
         .environment(\.composerPasteTarget, viewModel.pasteTarget)
+        .environment(\.composerKeyboardPanel, viewModel.keyboardPanel)
         .foregroundColor(Color(red: 0.57, green: 0.57, blue: 0.57))
         .accessibilityIdentifier("ComposerTextInputView")
         .accessibilityElement(children: .contain)
@@ -500,10 +513,22 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
     .padding(.vertical, shouldAddVerticalPadding ? inputPaddingsConfig.vertical : 0)
     .padding(.leading, inputPaddingsConfig.leading)
     .padding(.trailing, inputPaddingsConfig.trailing)
+    // Poppin (2026-11-30): one line of the app's own inside the box, over everything in it and
+    // as wide as the box (Send Later's time pill, as Apple Messages draws it). What that line
+    // says about the box (`composerBoxNote`) sets the hint above and the outline below.
+    .modifier(
+      ComposerInputNoticeSlot(
+        notice: factory.makeComposerInputNoticeView(channelController: viewModel.channelController),
+        note: $boxNote
+      )
+    )
     .background(composerInputBackground)
     .overlay(
       RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)
-        .stroke(Color(keyboardShown ? highlightedBorder : colors.innerBorder))
+        .stroke(
+          Color(keyboardShown ? highlightedBorder : colors.innerBorder),
+          style: StrokeStyle(lineWidth: 1, dash: boxNote?.dashedOutline == true ? [4.5, 3] : [])
+        )
     )
     .clipShape(
       RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)

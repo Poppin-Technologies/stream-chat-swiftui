@@ -35,6 +35,8 @@ struct ComposerTextInputView: UIViewRepresentable {
         inputTextView.textStorage.delegate = context.coordinator
         // Poppin (2026-11-30): Paste takes a copied file or picture, see ComposerPaste.swift.
         inputTextView.pasteTarget = context.environment.composerPasteTarget
+        inputTextView.keyboardPanel = context.environment.composerKeyboardPanel
+        context.environment.composerKeyboardPanel?.field = inputTextView
         inputTextView.placeholderLabel.text = placeholder
         inputTextView.contentInsetAdjustmentBehavior = .never
         inputTextView.setContentCompressionResistancePriority(.streamLow, for: .horizontal)
@@ -49,6 +51,8 @@ struct ComposerTextInputView: UIViewRepresentable {
     func updateUIView(_ uiView: InputTextView, context: Context) {
         context.coordinator.styles = context.environment.composerTextStyles
         uiView.pasteTarget = context.environment.composerPasteTarget
+        uiView.keyboardPanel = context.environment.composerKeyboardPanel
+        context.environment.composerKeyboardPanel?.field = uiView
         DispatchQueue.main.async {
             if uiView.markedTextRange == nil {
                 var shouldAnimate = false
