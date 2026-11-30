@@ -132,7 +132,7 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                 
                 VStack(alignment: .leading) {
                     Group {
-                        if let filePage {
+                        if let filePage = shownFilePage {
                             Image(uiImage: filePage)
                                 .resizable()
                                 .aspectRatio(contentMode: .fit)
@@ -317,17 +317,36 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     /// file, no words, no reply quote.
     private var heldFile: ChatMessageFileAttachment? {
         let message = messageDisplayInfo.message
-        guard message.text.isEmpty, message.allAttachments.count == 1,
+        guard messageDisplayInfo.showsMessageActions,
+              message.text.isEmpty, message.allAttachments.count == 1,
               utils.messageCachingUtils.quotedMessage(for: message) == nil else { return nil }
         return message.fileAttachments.first
+    }
+
+    /// Poppin (2026-11-30): the most height a file's first page takes: a held message's limit,
+    /// and no more than leaves the reactions in sight over it with the menu in its place. The
+    /// reactions stand 40 points over the page's top, and the chat's header covers 68 points
+    /// under the top safe area. On an iPhone SE the held message's limit alone put the page's
+    /// top and the reactions under that header (seen on the walk, iOS 17.5).
+    private var tallestFilePage: CGFloat {
+        let top = topSafeArea + 68 + 40 + 4
+        let usualPlace = screenHeight - cover.bottom - usualMessageActionsAllowance - minOrigin - bottomOffset - top
+        let menuOnScreen = lowestMenuBottom - messageActionsGap - messageActionsSize - top
+        return min(tallestHeldMessage, usualPlace, menuOnScreen)
+    }
+
+    /// Poppin (2026-11-30): the page that is shown. None where the screen leaves it less room
+    /// than twice the card's own height: the card stands there, as it always did.
+    private var shownFilePage: UIImage? {
+        tallestFilePage >= 120 ? filePage : nil
     }
 
     /// Poppin (2026-11-30): the held message's box: its own frame, or the box of the file's
     /// first page, as big as a held message may be, at the bubble's top and outer edge.
     private var heldFrame: CGRect {
         let frame = messageDisplayInfo.frame
-        guard let page = filePage?.size, page.width > 0, page.height > 0 else { return frame }
-        let scale = min(messageDisplayInfo.contentWidth / page.width, tallestHeldMessage / page.height)
+        guard let page = shownFilePage?.size, page.width > 0, page.height > 0 else { return frame }
+        let scale = min(messageDisplayInfo.contentWidth / page.width, tallestFilePage / page.height)
         let size = CGSize(width: page.width * scale, height: page.height * scale)
         let x = messageDisplayInfo.message.isRightAligned ? frame.maxX - size.width : frame.minX
         return CGRect(origin: CGPoint(x: x, y: frame.minY), size: size)
