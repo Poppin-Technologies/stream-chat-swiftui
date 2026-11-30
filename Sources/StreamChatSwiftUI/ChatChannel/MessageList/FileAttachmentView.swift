@@ -2,6 +2,7 @@
 // Copyright © 2024 Stream.io Inc. All rights reserved.
 //
 
+import QuickLook
 import StreamChat
 import SwiftUI
 
@@ -88,7 +89,13 @@ public struct FileAttachmentView: View {
     @Injected(\.fonts) private var fonts
     @Injected(\.colors) private var colors
 
-    @State private var fullScreenShown = false
+    /// Poppin (2026-11-30): a tap opens the system's full preview (Quick Look), like Apple
+    /// Messages: the name on top, Done, the pages, share and markup. Quick Look reads a file on
+    /// the phone, so the first tap fetches it and `ChatFileStore` keeps it. It was a web view
+    /// in a sheet, which loaded the file again on every tap.
+    @State private var previewURL: URL?
+    @State private var isFetching = false
+    @State private var fetchFailed = false
 
     var attachment: ChatMessageFileAttachment
     var width: CGFloat
@@ -107,22 +114,43 @@ public struct FileAttachmentView: View {
                 title: attachment.title ?? "",
                 sizeString: attachment.file.sizeString
             )
-            .onTapGesture {
-                fullScreenShown = true
+            if isFetching {
+                ProgressView()
             }
-
-            Spacer()
         }
         // Poppin (2026-11-30): no fill and no border of its own. The container paints the one
         // surface every file of the message stands on (`ColorPalette.fileCardSurface`).
         .padding(.horizontal, 12)
         .padding(.vertical, 10)
         .frame(width: width)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            openPreview()
+        }
         .withUploadingStateIndicator(for: attachment.uploadingState, url: attachment.assetURL)
-        .sheet(isPresented: $fullScreenShown) {
-            FileAttachmentPreview(url: attachment.assetURL)
+        .quickLookPreview($previewURL)
+        .alert(isPresented: $fetchFailed) {
+            Alert(
+                title: Text("This file could not be opened"),
+                message: Text("Check your connection and try again."),
+                dismissButton: .default(Text("OK"))
+            )
         }
         .accessibilityIdentifier("FileAttachmentView")
+    }
+
+    private func openPreview() {
+        guard !isFetching else { return }
+        isFetching = true
+        ChatFileStore.shared.localCopy(of: attachment.assetURL, named: attachment.title) { result in
+            isFetching = false
+            switch result {
+            case let .success(file):
+                previewURL = file
+            case .failure:
+                fetchFailed = true
+            }
+        }
     }
 }
 
@@ -142,18 +170,21 @@ public struct FileAttachmentDisplayView: View {
         self.sizeString = sizeString
     }
 
+    // Poppin (2026-11-30): the two lines of Apple Messages' file card, the name in bold and
+    // "PDF Document · 345 KB" under it (`ChatFileLabel`). The icon is the one Poppin had.
     public var body: some View {
-        HStack {
+        HStack(spacing: 10) {
             Image(uiImage: previewImage)
                 .resizable()
                 .aspectRatio(contentMode: .fit)
                 .frame(width: 34, height: 40)
-            VStack(alignment: .leading, spacing: 8) {
-                Text(title)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(ChatFileLabel.title(title, url: url))
                     .font(fonts.bodyBold)
                     .lineLimit(1)
+                    .truncationMode(.middle)
                     .foregroundColor(Color(colors.text))
-                Text(sizeString)
+                Text(ChatFileLabel.detail(title, url: url, size: sizeString))
                     .font(fonts.footnote)
                     .lineLimit(1)
                     .foregroundColor(Color(colors.textLowEmphasis))
@@ -163,8 +194,8 @@ public struct FileAttachmentDisplayView: View {
     }
 
     private var previewImage: UIImage {
-        let iconName = url.pathExtension
-        return images.documentPreviews[iconName] ?? images.fileFallback
+        let iconName = ChatFileLabel.fileExtension(of: title, url: url)
+        return images.documentPreviews[iconName] ?? images.documentPreviews[url.pathExtension] ?? images.fileFallback
     }
 }
 

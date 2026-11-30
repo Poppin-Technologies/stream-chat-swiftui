@@ -22,6 +22,10 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     @State private var initialWidth: CGFloat?
     @State private var orientationChanged = false
     @State private var initialOrigin: CGFloat?
+    /// Poppin (2026-11-30): a held file shows its first page, big, like Apple Messages (Jackie:
+    /// "hold and show"). Nil until the page is drawn, and for a file with no page to show: the
+    /// file's card stands there, as it always did.
+    @State private var filePage: UIImage?
 
     var factory: Factory
     var channel: ChatChannel
@@ -128,7 +132,15 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                 
                 VStack(alignment: .leading) {
                     Group {
-                        if messageDisplayInfo.frame.height > messageContainerHeight {
+                        if let filePage {
+                            Image(uiImage: filePage)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(width: heldFrame.width, height: messageContainerHeight)
+                                .background(Color.white)
+                                .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+                                .accessibilityLabel(Text("First page of the file"))
+                        } else if messageDisplayInfo.frame.height > messageContainerHeight {
                             ScrollView {
                                 MessageView(
                                     factory: factory,
@@ -158,7 +170,7 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                         (channel.config.reactionsEnabled && !messageDisplayInfo.message.isBounced) ?
                             factory.makeReactionsContentView(
                                 message: viewModel.message,
-                                contentRect: messageDisplayInfo.frame,
+                                contentRect: heldFrame,
                                 onReactionTap: { reaction in
                                     dismissReactionsOverlay {
                                         viewModel.reactionTapped(reaction)
@@ -176,7 +188,7 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                             : nil
                     )
                     .frame(
-                        width: messageDisplayInfo.frame.width,
+                        width: heldFrame.width,
                         height: messageContainerHeight
                     )
                     .accessibilityIdentifier("ReactionsMessageView")
@@ -238,6 +250,7 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
         .background(orientationChanged ? nil : Color(colors.background))
         .onAppear {
             popIn = true
+            showHeldFilePage()
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ReactionsOverlayView")
@@ -271,24 +284,63 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     }
         
     private func messageOriginX(proxy: GeometryProxy) -> CGFloat {
+        // Poppin (2026-11-30): a file's first page keeps the outer edge of the bubble it grew
+        // from. Zero for every other message: its box is its own frame.
+        let shift = messageDisplayInfo.message.isRightAligned
+            ? messageDisplayInfo.frame.width - heldFrame.width : 0
         let origin = messageDisplayInfo.frame.origin.x - diffWidth(proxy: proxy)
         if let initialWidth, let initialOrigin, let screenWidth, abs(initialWidth - screenWidth) > 5 {
             let diff = initialWidth - initialOrigin
             let newOrigin = screenWidth - diff
-            return newOrigin
+            return newOrigin + shift
         }
-        return initialOrigin ?? origin
+        return (initialOrigin ?? origin) + shift
     }
 
     private var messageContainerHeight: CGFloat {
+        min(heldFrame.height, tallestHeldMessage)
+    }
+
+    /// Poppin (2026-11-30): the most height the held message may take, whatever it is. The
+    /// limits are the ones `messageContainerHeight` always had; they stand apart so a file's
+    /// first page can be sized to them.
+    private var tallestHeldMessage: CGFloat {
         let maxAllowed = screenHeight / 2 - topSafeArea
-        let containerHeight = messageDisplayInfo.frame.height
-        let height = containerHeight > maxAllowed ? maxAllowed : containerHeight
-        guard messageDisplayInfo.showsMessageActions else { return height }
+        guard messageDisplayInfo.showsMessageActions else { return maxAllowed }
         // Poppin: a tall message gives way to a long menu (it scrolls in what is left), so the
         // menu's last row stays on the screen while the message keeps its top line.
         let room = lowestMenuBottom - minOrigin - messageActionsGap - messageActionsSize
-        return min(height, max(room, minMessageContainerHeight))
+        return min(maxAllowed, max(room, minMessageContainerHeight))
+    }
+
+    /// Poppin (2026-11-30): the file a held message is, when it is that and nothing else: one
+    /// file, no words, no reply quote.
+    private var heldFile: ChatMessageFileAttachment? {
+        let message = messageDisplayInfo.message
+        guard message.text.isEmpty, message.allAttachments.count == 1,
+              utils.messageCachingUtils.quotedMessage(for: message) == nil else { return nil }
+        return message.fileAttachments.first
+    }
+
+    /// Poppin (2026-11-30): the held message's box: its own frame, or the box of the file's
+    /// first page, as big as a held message may be, at the bubble's top and outer edge.
+    private var heldFrame: CGRect {
+        let frame = messageDisplayInfo.frame
+        guard let page = filePage?.size, page.width > 0, page.height > 0 else { return frame }
+        let scale = min(messageDisplayInfo.contentWidth / page.width, tallestHeldMessage / page.height)
+        let size = CGSize(width: page.width * scale, height: page.height * scale)
+        let x = messageDisplayInfo.message.isRightAligned ? frame.maxX - size.width : frame.minX
+        return CGRect(origin: CGPoint(x: x, y: frame.minY), size: size)
+    }
+
+    private func showHeldFilePage() {
+        guard let file = heldFile else { return }
+        ChatFileStore.shared.firstPage(of: file.assetURL, named: file.title) { page in
+            guard let page, !willPopOut else { return }
+            withAnimation(.spring(response: 0.3, dampingFraction: 0.8)) {
+                filePage = page
+            }
+        }
     }
 
     private var easeInOutAnimation: Animation {
