@@ -8,6 +8,7 @@ import SwiftUI
 public struct FileAttachmentsContainer<Factory: ViewFactory>: View {
 
     @Injected(\.utils) private var utils
+    @Injected(\.colors) private var colors
 
     var factory: Factory
     var message: ChatMessage
@@ -41,8 +42,17 @@ public struct FileAttachmentsContainer<Factory: ViewFactory>: View {
             }
 
             VStack(spacing: 0) {
-                VStack(spacing: 4) {
-                    ForEach(message.fileAttachments, id: \.self) { attachment in
+                // Poppin (2026-11-30): the files stand on ONE neutral surface that reaches the
+                // bubble's edges, and the bubble's own shape clips it. They used to be cards
+                // with 4 points of the bubble around them: on a message you sent that was a
+                // thick purple ring (Jackie: "notice the purple it doesnt look nice").
+                VStack(spacing: 0) {
+                    ForEach(Array(message.fileAttachments.enumerated()), id: \.element) { index, attachment in
+                        if index > 0 {
+                            Color(colors.innerBorder)
+                                .frame(height: 1 / UIScreen.main.scale)
+                                .padding(.leading, 58)
+                        }
                         FileAttachmentView(
                             attachment: attachment,
                             width: width,
@@ -50,6 +60,7 @@ public struct FileAttachmentsContainer<Factory: ViewFactory>: View {
                         )
                     }
                 }
+                .background(Color(colors.fileCardSurface))
                 if !message.text.isEmpty {
                     HStack {
                         Text(message.adjustedText)
@@ -59,7 +70,6 @@ public struct FileAttachmentsContainer<Factory: ViewFactory>: View {
                     }
                 }
             }
-            .padding(.all, 4)
         }
         .modifier(
             factory.makeMessageViewModifier(
@@ -103,10 +113,11 @@ public struct FileAttachmentView: View {
 
             Spacer()
         }
-        .padding(.all, 8)
-        .background(Color(colors.background))
+        // Poppin (2026-11-30): no fill and no border of its own. The container paints the one
+        // surface every file of the message stands on (`ColorPalette.fileCardSurface`).
+        .padding(.horizontal, 12)
+        .padding(.vertical, 10)
         .frame(width: width)
-        .roundWithBorder()
         .withUploadingStateIndicator(for: attachment.uploadingState, url: attachment.assetURL)
         .sheet(isPresented: $fullScreenShown) {
             FileAttachmentPreview(url: attachment.assetURL)
@@ -154,5 +165,14 @@ public struct FileAttachmentDisplayView: View {
     private var previewImage: UIImage {
         let iconName = url.pathExtension
         return images.documentPreviews[iconName] ?? images.fileFallback
+    }
+}
+
+extension ColorPalette {
+    /// Poppin (2026-11-30): the neutral surface a file stands on, in a chat and in the message
+    /// box: the grey of a received bubble, whoever sent the file. Never the sender's colour.
+    var fileCardSurface: UIColor {
+        var palette = self
+        return palette.messageOtherUserBackground.first ?? background6
     }
 }
