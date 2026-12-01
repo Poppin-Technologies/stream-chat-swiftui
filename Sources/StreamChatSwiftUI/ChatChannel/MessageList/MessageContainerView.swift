@@ -17,6 +17,8 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     @Injected(\.chatClient) private var chatClient
     @Injected(\.utils) private var utils
     @Environment(\.isNewestMessageRow) private var isNewestMessageRow
+    /// Poppin: the bubble's place for its readers view; nil where none is drawn.
+    @Environment(\.messageReadersPlace) private var readersPlace
     @Environment(\.replyRowInfo) private var replyRowInfo
     @Environment(\.replyViewCoversList) private var replyViewCoversList
 
@@ -92,6 +94,9 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     }
   
     public var body: some View {
+        // Poppin: the readers view stands between the bubble's row and the row's bottom gap, so
+        // the faces belong to the bubble above them and the next row keeps its distance.
+        VStack(spacing: 0) {
         HStack(alignment: .bottom) {
             if message.type == .system || (message.type == .error && message.isBounced == false) {
                 factory.makeSystemMessageView(message: message)
@@ -244,6 +249,10 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
             topReactionsShown && !isMessagePinned ? messageListConfig.messageDisplayOptions.reactionsTopPadding(message) : 0
         )
         .padding(.horizontal, messageListConfig.messagePaddings.horizontal)
+        if let readersPlace = readersPlace {
+            factory.makeMessageReadersView(channel: channel, message: message, place: readersPlace)
+        }
+        }
         .padding(.bottom, rowBottomPadding)
         .padding(.top, isLast ? paddingValue : 0)
         .background(

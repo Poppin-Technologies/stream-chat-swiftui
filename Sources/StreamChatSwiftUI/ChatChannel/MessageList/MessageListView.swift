@@ -181,6 +181,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                       let newestBubbleId = viewModel.messages.first {
                         !($0.type == .system || ($0.type == .error && $0.isBounced == false))
                       }?.id
+                      // Poppin: each bubble's place among the loaded bubbles, for the readers
+                      // view under it.
+                      let readersPlaces = Self.readersPlaces(in: viewModel.messages)
                       ForEach(viewModel.messages, id: \.messageId) { message in
                             var index: Int? = messageListDateUtils.indexForMessageDate(message: message, in: messages)
                             let messageDate: Date? = messageListDateUtils.showMessageDate(for: index, in: messages)
@@ -213,6 +216,7 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                             )
                             // Poppin: the read indicator draws only under the newest bubble.
                             .environment(\.isNewestMessageRow, message.id == newestBubbleId)
+                            .environment(\.messageReadersPlace, readersPlaces[message.id])
                             .environment(\.replyRowInfo, rowInfo)
                             .onAppear {
                               if index == nil {
@@ -455,6 +459,28 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("MessageListView")
+    }
+
+    /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.
+    private static func isBubble(_ message: ChatMessage) -> Bool {
+        !(message.type == .system || (message.type == .error && message.isBounced == false))
+    }
+
+    /// Poppin: each bubble's place among the loaded bubbles, for the readers view under it
+    /// (`MessageReadersPlace`). The list is newest first. A system or plain error line has no
+    /// entry, so nobody stands under it.
+    private static func readersPlaces(in messages: LazyCachedMapCollection<ChatMessage>) -> [MessageId: MessageReadersPlace] {
+        var newestBubbleAt = [UserId: Date]()
+        for message in messages where isBubble(message) && newestBubbleAt[message.author.id] == nil {
+            newestBubbleAt[message.author.id] = message.createdAt
+        }
+        var places = [MessageId: MessageReadersPlace]()
+        var newerBubbleAt: Date?
+        for message in messages where isBubble(message) {
+            places[message.id] = MessageReadersPlace(newerBubbleAt: newerBubbleAt, newestBubbleAt: newestBubbleAt)
+            newerBubbleAt = message.createdAt
+        }
+        return places
     }
 
     /// Poppin: the typing view is a row of the list, not a layer over it.

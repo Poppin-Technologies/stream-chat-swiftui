@@ -1008,6 +1008,20 @@ public protocol ViewFactory: AnyObject {
         channel: ChatChannel,
         message: ChatMessage
     ) -> MessageReadIndicatorViewType
+
+    associatedtype MessageReadersViewType: View
+    /// Poppin: creates the view under a bubble that shows who has read up to it. Empty by
+    /// default. A view that has nobody to show must draw nothing, so the row keeps its height.
+    /// - Parameters:
+    ///  - channel: the channel where the message was sent.
+    ///  - message: the row's message. Always a bubble, never a system or error line.
+    ///  - place: where the bubble stands among the loaded bubbles of the list.
+    /// - Returns: view shown under the bubble's row, across the list's width.
+    func makeMessageReadersView(
+        channel: ChatChannel,
+        message: ChatMessage,
+        place: MessageReadersPlace
+    ) -> MessageReadersViewType
     
     associatedtype NewMessagesIndicatorViewType: View
     /// Creates a separator view showing the number of new messages in the message list.

@@ -941,6 +941,14 @@ extension ViewFactory {
         )
     }
     
+    public func makeMessageReadersView(
+        channel: ChatChannel,
+        message: ChatMessage,
+        place: MessageReadersPlace
+    ) -> some View {
+        EmptyView()
+    }
+
     public func makeMessageReadIndicatorView(
         channel: ChatChannel,
         message: ChatMessage
