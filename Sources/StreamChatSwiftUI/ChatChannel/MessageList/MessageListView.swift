@@ -46,6 +46,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     @State private var scrollDirection = ScrollDirection.up
     @State private var newMessagesStartId: String?
     @State private var offsetX: CGFloat = 0.0
+    /// Poppin: whether the typing view is mounted as the newest row (see `syncTypingRow`).
+    @State private var typingRowShown = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var messageRenderingUtil = MessageRenderingUtil.shared
     private var skipRenderingMessageIds = [String]()
@@ -163,6 +166,15 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                       if !isMessageThread {
                         factory.makeConversationEndView(channel: channel)
                           .flippedUpsideDown()
+                      }
+                      // Poppin: the typing view as the newest row, right under the newest
+                      // message (`TypingIndicatorPlacement.newestRow`).
+                      if typingRowShown {
+                        factory.makeTypingIndicatorBottomView(
+                          channel: channel,
+                          currentUserId: chatClient.currentUserId
+                        )
+                        .flippedUpsideDown()
                       }
                       // Poppin: the newest row that draws as a bubble (a system or error line
                       // carries no read indicator, so it must not take it from the bubble above).
@@ -398,12 +410,21 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 )
             }
 
-            if shouldShowTypingIndicator {
+            if shouldShowTypingIndicator && !typingIsNewestRow {
                 factory.makeTypingIndicatorBottomView(
                     channel: channel,
                     currentUserId: chatClient.currentUserId
                 )
             }
+        }
+        .onAppear {
+            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: !showScrollToLatestButton, animated: false)
+        }
+        .onChange(of: shouldShowTypingIndicator) { typing in
+            syncTypingRow(typing: typing, atNewest: !showScrollToLatestButton, animated: true)
+        }
+        .onChange(of: showScrollToLatestButton) { away in
+            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: !away, animated: true)
         }
         .onChange(of: messages.count) { m in
           print(messages.first?.text)
@@ -434,6 +455,33 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("MessageListView")
+    }
+
+    /// Poppin: the typing view is a row of the list, not a layer over it.
+    private var typingIsNewestRow: Bool {
+        messageListConfig.typingIndicatorPlacement == .newestRow
+    }
+
+    /// Poppin: mounts or unmounts the typing row. People start and stop typing far more often
+    /// than a message arrives, and a row that comes or goes under the newest message moves
+    /// every row above it. So the row changes only while the list rests at its newest message:
+    /// someone reading older messages keeps the list as it stands and gets the change on the
+    /// way back down. The view the factory returns therefore has to keep its height when it is
+    /// asked to draw with nobody typing.
+    private func syncTypingRow(typing: Bool, atNewest: Bool, animated: Bool) {
+        let wanted = typing && typingIsNewestRow
+        guard wanted != typingRowShown, atNewest else { return }
+        guard animated else {
+            typingRowShown = wanted
+            return
+        }
+        // In with a soft spring, out faster; Reduce Motion gets a short ease both ways.
+        let animation: Animation = reduceMotion || !wanted
+            ? .easeOut(duration: 0.18)
+            : .spring(response: 0.32, dampingFraction: 0.84)
+        withAnimation(animation) {
+            typingRowShown = wanted
+        }
     }
 
     private func additionalTopPadding(showsLastInGroupInfo: Bool, showUnreadSeparator: Bool) -> CGFloat {

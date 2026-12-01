@@ -857,7 +857,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func checkTypingIndicator() {
         guard let channel = channel else { return }
         let shouldShow = !channel.currentlyTypingUsersFiltered(currentUserId: chatClient.currentUserId).isEmpty
-            && utils.messageListConfig.typingIndicatorPlacement == .bottomOverlay
+            && utils.messageListConfig.typingIndicatorPlacement != .navigationBar
             && channel.config.typingEventsEnabled
         if shouldShow != shouldShowTypingIndicator {
             shouldShowTypingIndicator = shouldShow

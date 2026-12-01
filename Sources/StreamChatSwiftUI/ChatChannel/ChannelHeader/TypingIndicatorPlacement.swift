@@ -10,4 +10,7 @@ public enum TypingIndicatorPlacement {
     case navigationBar
     /// Typing indicator is shown at the bottom of the message list.
     case bottomOverlay
+    /// Poppin: the typing indicator is the newest row of the message list, where the typed
+    /// message will land, and scrolls with the messages.
+    case newestRow
 }

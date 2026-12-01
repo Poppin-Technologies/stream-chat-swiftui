@@ -267,10 +267,22 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
             ZStack {
                 factory.makeEmptyMessagesView(for: channel, colors: colors)
                 if viewModel.shouldShowTypingIndicator {
-                    factory.makeTypingIndicatorBottomView(
-                        channel: channel,
-                        currentUserId: chatClient.currentUserId
-                    )
+                    if utils.messageListConfig.typingIndicatorPlacement == .newestRow {
+                        // Poppin: no list to be the newest row of yet, so the view rests where
+                        // the first message will land.
+                        VStack(spacing: 0) {
+                            Spacer(minLength: 0)
+                            factory.makeTypingIndicatorBottomView(
+                                channel: channel,
+                                currentUserId: chatClient.currentUserId
+                            )
+                        }
+                    } else {
+                        factory.makeTypingIndicatorBottomView(
+                            channel: channel,
+                            currentUserId: chatClient.currentUserId
+                        )
+                    }
                 }
             }
         }
