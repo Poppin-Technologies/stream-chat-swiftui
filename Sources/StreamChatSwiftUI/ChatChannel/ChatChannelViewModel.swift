@@ -50,6 +50,53 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private var onlineIndicatorShown = false
     private var lastReadMessageId: String?
     private let throttler = Throttler(interval: 3, broadcastLatestEvent: true)
+
+    // Poppin (2026-12-05): a chat with unread messages opens at the first of them
+    // (`beginUnreadOpening`), and the down arrow counts what is still under the screen.
+    private enum UnreadOpening {
+        /// Nothing to place: the chat had nothing unread, or its first position is taken.
+        case none
+        /// The first unread message is not known yet: the first page, or the page that holds
+        /// it, is on its way.
+        case waiting
+        /// The list has been told where to go (`unreadOpeningTarget`).
+        case placed
+    }
+    private var unreadOpening = UnreadOpening.none
+    private var askedForFirstUnread = false
+    private var loadingFirstUnread = false
+    private var unreadOpeningDeadlineArmed = false
+    /// The chat's own load has answered (`syncChannelController`): from here on, a chat for
+    /// which the engine names no first unread message has none among its messages.
+    private var firstLoadAnswered = false
+    /// The list is on screen, so it can be sent to a row.
+    private var listIsUp = false
+    /// The hide limit has passed without a first position: from here on the viewer may have
+    /// scrolled, and a list they moved is not moved under them.
+    private var unreadOpeningIsLate = false
+    /// The height of the row the chat opens at, once the list has laid it out (0 before): with
+    /// it the list places the row to the point (`MessageListView.openAtUnread`).
+    public private(set) var unreadOpeningRowHeight: CGFloat = 0
+    private var unreadOpeningRowStands = false
+    /// From this many unread messages on, the rows wait unseen for their first position: that
+    /// many seldom fit on one screen, so the list would show its newest messages and jump.
+    private static let unreadOpeningHidesRowsFrom = 8
+    /// The longest the rows wait unseen for the page that names the first unread message.
+    private static let unreadOpeningHideLimit: TimeInterval = 1.2
+    /// The longest a chat on screen looks for its first position, and the longest its list is
+    /// given to stand there once it has been told the row (`armUnreadOpeningLimit`).
+    private static let unreadOpeningWaitLimit: TimeInterval = 4
+    private static let unreadOpeningPlaceLimit: TimeInterval = 1
+    /// The rows the list holds on screen now, and the newest message it has shown since the
+    /// chat opened: the count on the down arrow is what stands under that message.
+    private var rowsOnScreen = Set<MessageId>()
+    private var newestShown: ChatMessage?
+    /// The number on the down arrow (`UnreadArrowCount`).
+    public let unreadArrowCount = UnreadArrowCount()
+    /// True while the list's rows are laid out unseen, waiting for the chat's first position.
+    @Published public private(set) var unreadOpeningHoldsRows = false
+    /// The first unread message the list goes to as the chat opens, without animation.
+    @Published public private(set) var unreadOpeningTarget: MessageId?
     
     public var channelController: ChatChannelController
     public var messageController: ChatMessageController?
@@ -59,7 +106,14 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     @Published public var initialTheme: Appearance? = nil
     @Published public var onPinAction: (MessageActionInfo) -> () = { _ in }
 
-    @Published public var showScrollToLatestButton = false
+    @Published public var showScrollToLatestButton = false {
+        didSet {
+            // Poppin: the list is back at the newest message (the arrow leaves).
+            if oldValue, !showScrollToLatestButton {
+                reachedNewestMessage()
+            }
+        }
+    }
     /// Set when the initial channel load failed with nothing to render - drives the error/Retry
     /// state (copy per case) instead of an infinite loading view. Stays nil when the app's
     /// `Utils.channelLoadFailureHandler` took the failure over (toast + pop).
@@ -231,7 +285,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 
         channelName = channel?.name ?? ""
         checkHeaderType()
-        checkUnreadCount()
+        beginUnreadOpening(opensAtMessage: scrollToMessage != nil)
 
         // Runs at the END of init (an escaping completion can't capture self any earlier). The
         // engine single-flights concurrent creates, so this plus the view's onAppear synchronize
@@ -260,6 +314,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         guard !channelController.cid.id.isEmpty else { return }
         channelController.synchronize { [weak self] error in
             guard let self else { return }
+            // Poppin: the chat's first page has answered. A chat that still looks for its first
+            // unread message has it now, or opens as a read chat does (`placeUnreadOpening`).
+            self.firstLoadAnswered = true
+            self.placeUnreadOpening()
             guard let error, self.channelController.channel == nil else {
                 self.channelLoadFailure = nil
                 return
@@ -326,7 +384,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     @objc
     private func applicationWillEnterForeground() {
         guard let first = messages.first else { return }
-        if canMarkRead {
+        // Poppin: only at the newest message. Coming back to the app while scrolled up among
+        // unread messages is not reading them (the count on the arrow would go with it).
+        if canMarkRead && !showScrollToLatestButton {
             sendReadEventIfNeeded(for: first)
         }
     }
@@ -434,7 +494,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         }
         if index == 0 {
             let isActive = UIApplication.shared.applicationState == .active
-            if isActive && canMarkRead {
+            // Poppin: only with the newest message in sight. A lazy list lays this row out
+            // while the viewer is still some rows up (in a short chat, all the while); the
+            // read then goes out when the arrow leaves (`reachedNewestMessage`).
+            if isActive && canMarkRead && !showScrollToLatestButton {
                 sendReadEventIfNeeded(for: message)
             }
         }
@@ -537,13 +600,18 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         
         refreshMessageListIfNeeded()
         
-        if !showScrollToLatestButton && scrolledId == nil && !loadingNextMessages {
+        // Poppin: not while a chat with unread messages still looks for its first position,
+        // which is its first unread message and not the newest.
+        if !showScrollToLatestButton && scrolledId == nil && !loadingNextMessages && unreadOpening == .none {
             updateScrolledIdToNewestMessage()
         }
         
         if lastReadMessageId != nil && firstUnreadMessageId == nil {
             firstUnreadMessageId = channelDataSource.firstUnreadMessageId
         }
+
+        placeUnreadOpening()
+        refreshUnreadArrowCount()
     }
     
     func dataSource(
@@ -559,6 +627,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         checkTypingIndicator()
         checkHeaderType()
         checkOnlineIndicator()
+        // Poppin: the count on the down arrow follows the chat's own count, and a chat that
+        // arrives (or is read elsewhere) while its first position is looked for is placed now.
+        placeUnreadOpening()
+        refreshUnreadArrowCount()
         // Poppin (2026-11-19): `channel` is read straight off the controller and announces
         // nothing itself, so the screen only redrew for the few things checked above. A mute,
         // an archive, a new name or picture, a lock on the composer or a timer set from
@@ -589,7 +661,15 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     public func onViewAppear() {
         setActive()
         messages = channelDataSource.messages
-        firstUnreadMessageId = channelDataSource.firstUnreadMessageId
+        // Poppin (2026-12-05): the engine now names the chat's first unread message, and this
+        // screen takes its first position from it (`placeUnreadOpening`). This property keeps
+        // what it did while the engine named none: it is cleared on every appearance, and only
+        // Mark as Unread on a message sets it.
+        firstUnreadMessageId = nil
+        listIsUp = true
+        placeUnreadOpening()
+        armUnreadOpeningLimit()
+        refreshUnreadArrowCount()
         checkNameChange()
         if retiredWhileInactive {
             retiredWhileInactive = false
@@ -785,16 +865,181 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         }
     }
     
-    private func checkUnreadCount() {
-        guard !isMessageThread else { return }
-        if channelController.channel?.unreadCount.messages ?? 0 > 0 {
-            if channelController.firstUnreadMessageId != nil {
-                firstUnreadMessageId = channelController.firstUnreadMessageId
-                canMarkRead = false
-            } else if channelController.lastReadMessageId != nil {
-                lastReadMessageId = channelController.lastReadMessageId
-                canMarkRead = false
+    // MARK: - Poppin: a chat with unread messages opens at the first of them (2026-12-05)
+
+    /// Telegram's opening (Jackie 2026-12-04): a chat with unread messages opens at the first
+    /// of them, with the down arrow and the count of what is still under the screen. Until the
+    /// list stands there nothing is marked read, and from `unreadOpeningHidesRowsFrom` unread
+    /// messages on its rows are laid out unseen, so the newest messages never show first and
+    /// jump away. A chat opened at a message of its own (a search result) keeps that place, and
+    /// a chat the engine has not loaded yet is placed when it arrives (`placeUnreadOpening`).
+    private func beginUnreadOpening(opensAtMessage: Bool) {
+        refreshUnreadArrowCount()
+        guard !isMessageThread, !opensAtMessage else { return }
+        if let channel, channel.unreadCount.messages == 0 { return }
+        canMarkRead = false
+        unreadOpening = .waiting
+        placeUnreadOpening()
+    }
+
+    /// Sends the list to the chat's first unread message as soon as the engine names it. Runs
+    /// at the start and after every change of the chat or of its messages while the place is
+    /// still looked for.
+    private func placeUnreadOpening() {
+        guard unreadOpening == .waiting, let channel else { return }
+        let unread = channel.unreadCount.messages
+        guard unread > 0 else {
+            // Nothing unread after all: the chat arrived read, or was read on another device.
+            endUnreadOpening()
+            return
+        }
+        // No rows yet: nothing can be placed and nothing has to be kept unseen.
+        guard !messages.isEmpty else { return }
+        guard !(unreadOpeningIsLate && showScrollToLatestButton) else {
+            // The rows have shown for a while and the viewer has scrolled: the list is theirs,
+            // it is not moved under them.
+            endUnreadOpening()
+            return
+        }
+        if !unreadOpeningDeadlineArmed {
+            unreadOpeningDeadlineArmed = true
+            if unread >= Self.unreadOpeningHidesRowsFrom {
+                unreadOpeningHoldsRows = true
             }
+            // Rows that exist never stay unseen for long. When the limit passes they show
+            // where they are, and the list still goes to the first unread message once the
+            // page that names it arrives, unless the viewer has scrolled by then.
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.unreadOpeningHideLimit) { [weak self] in
+                guard let self, self.unreadOpening == .waiting else { return }
+                self.unreadOpeningIsLate = true
+                if self.unreadOpeningHoldsRows {
+                    self.unreadOpeningHoldsRows = false
+                }
+            }
+        }
+        guard !loadingFirstUnread else { return }
+        if channelController.hasOlderUnreadMessages, !askedForFirstUnread {
+            // The first unread message is older than the loaded ones: one page brings it.
+            askedForFirstUnread = true
+            loadingFirstUnread = true
+            channelController.loadFirstUnreadMessage { [weak self] _ in
+                self?.loadingFirstUnread = false
+                self?.placeUnreadOpening()
+            }
+            return
+        }
+        guard let firstUnread = channelController.firstUnreadMessageId else {
+            // The chat's own load has answered and no loaded message is an unread one of
+            // someone else's (the count came from replies in a thread, or the load failed):
+            // the chat opens as a read one does.
+            if firstLoadAnswered {
+                endUnreadOpening()
+            }
+            return
+        }
+        guard messages.contains(where: { $0.id == firstUnread }) else { return }
+        unreadOpening = .placed
+        unreadOpeningTarget = firstUnread
+        armUnreadOpeningLimit()
+    }
+
+    /// A chat never stays unplaced. Once its list is on screen, the wait for the first unread
+    /// message and the list's way to it each have a limit. After it the chat opens as a read
+    /// one does, so mark-read and the stick to the newest message work again whatever happened
+    /// (no answer from the server, a list that did not go to the row).
+    private func armUnreadOpeningLimit() {
+        guard listIsUp, unreadOpening != .none else { return }
+        let state = unreadOpening
+        let limit = state == .placed ? Self.unreadOpeningPlaceLimit : Self.unreadOpeningWaitLimit
+        DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
+            guard let self, self.unreadOpening == state else { return }
+            self.endUnreadOpening()
+        }
+    }
+
+    /// The list has laid out the row the chat opens at and tells its height: with it the list
+    /// places the row to the point (`MessageListView.openAtUnread`), and the chat stands where
+    /// it opens. The rows that left on the way are told off in the same passes, so what is on
+    /// screen is read a moment later.
+    public func unreadOpeningRowMeasured(_ height: CGFloat) {
+        guard unreadOpening == .placed, height > 0 else { return }
+        unreadOpeningRowHeight = height
+        guard !unreadOpeningRowStands else { return }
+        unreadOpeningRowStands = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+            self?.endUnreadOpening()
+        }
+    }
+
+    private func endUnreadOpening() {
+        guard unreadOpening != .none else { return }
+        unreadOpening = .none
+        if unreadOpeningTarget != nil {
+            unreadOpeningTarget = nil
+        }
+        if unreadOpeningHoldsRows {
+            unreadOpeningHoldsRows = false
+        }
+        canMarkRead = true
+        // What stands on screen now has been shown: the count starts under its newest row.
+        if let newest = messages.first(where: { rowsOnScreen.contains($0.id) }) {
+            noteShown(newest)
+        }
+        refreshUnreadArrowCount()
+        // The list rests at the newest message (every unread one fits on the screen): that row
+        // appeared while nothing could be marked read, and it will not appear again.
+        if let first = messages.first, rowsOnScreen.contains(first.id), !showScrollToLatestButton,
+           UIApplication.shared.applicationState == .active {
+            sendReadEventIfNeeded(for: first)
+        }
+    }
+
+    /// A row came into the viewer's sight or left it (`MessageListView`'s `RowVisibility`).
+    /// What is in sight counts as shown once the chat has taken its first position. A row's
+    /// appearance (`handleMessageAppear`) does not tell this: a lazy list lays out rows around
+    /// the screen, and every row of a short chat.
+    public func handleMessageVisibility(_ message: ChatMessage, visible: Bool) {
+        guard visible else {
+            rowsOnScreen.remove(message.id)
+            return
+        }
+        rowsOnScreen.insert(message.id)
+        if unreadOpening == .none {
+            noteShown(message)
+        }
+    }
+
+    private func noteShown(_ message: ChatMessage) {
+        if let newestShown, newestShown.createdAt >= message.createdAt { return }
+        newestShown = message
+        refreshUnreadArrowCount()
+    }
+
+    /// The list came back to the newest message (the arrow left). That row may have been laid
+    /// out all the while, so it tells nothing by appearing: here the newest message counts as
+    /// shown and the chat as read.
+    private func reachedNewestMessage() {
+        guard unreadOpening == .none, !isMessageThread, let first = messages.first else { return }
+        noteShown(first)
+        if canMarkRead, UIApplication.shared.applicationState == .active {
+            sendReadEventIfNeeded(for: first)
+        }
+    }
+
+    /// The count on the down arrow: the chat's unread messages still under the newest message
+    /// the viewer has been shown (the engine counts them, `unreadCount(afterSeeing:)`), and the
+    /// chat's own count before anything was shown. It is 0 once the newest message has shown,
+    /// which is also where the chat is marked read.
+    private func refreshUnreadArrowCount() {
+        let unread = channel?.unreadCount.messages ?? 0
+        let left: Int
+        if unread > 0, !isMessageThread, let newestShown {
+            left = channelController.unreadCount(afterSeeing: newestShown.id)
+        } else {
+            left = unread
+        }
+        if unreadArrowCount.count != left {
+            unreadArrowCount.count = left
         }
     }
     
@@ -966,6 +1211,13 @@ extension ChatChannel {
         .sorted()
         .joined(separator: "-")
     }
+}
+
+/// Poppin: the number on the chat's down arrow, the unread messages still under what the viewer
+/// has been shown (`ChatChannelViewModel.refreshUnreadArrowCount`). An object of its own, so a
+/// count that falls with every row scrolled past redraws the arrow and not the whole list.
+public final class UnreadArrowCount: ObservableObject {
+    @Published public fileprivate(set) var count = 0
 }
 
 /// The type of header shown in the chat channel screen.

@@ -151,6 +151,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             // row), so the last 6 of the row's own empty room rest under the bar's edge.
             let bottomInset: CGFloat = composerOverlaysList ? max(0, geo.safeAreaInsets.bottom - composerEdgeTuck) : 0
             let positionAnchor = UnitPoint(x: 0.5, y: bottomInset / max(1, geo.size.height + bottomInset))
+            // Poppin: the band of the screen in which a row can be seen (`RowVisibility`).
+            let sight = rowSight(in: geo)
             ScrollViewReader { scrollView in
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -244,6 +246,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                                 factory?.isAnonModeOn(channel: c) ?? false
                               }
                             }
+                            // Poppin: the rows in the viewer's sight, for the count on the down arrow.
+                            .modifier(RowVisibility(sight: sight) { visible in
+                              viewModel.handleMessageVisibility(message, visible: visible)
+                            })
                             .padding(
                               .top,
                               messageDate != nil ?
@@ -305,6 +311,15 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                           // Poppin: the thread line runs over the whole row, its date line included.
                           // It keeps its place while the viewer's bubbles slide aside to show the times.
                           .modifier(ReplyRowLineModifier(channel: channel, info: rowInfo.line))
+                          // Poppin: the row a chat opens at tells its height, so the list can
+                          // place it to the point (`openAtUnread`).
+                          .background(
+                            message.id == viewModel.unreadOpeningTarget ?
+                            GeometryReader { proxy in
+                              Color.clear.preference(key: UnreadOpeningRowHeightKey.self, value: proxy.size.height)
+                            }
+                            : nil
+                          )
                           .flippedUpsideDown()
 
                         }
@@ -383,6 +398,21 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 .flippedUpsideDown()
                 .frame(maxWidth: .infinity)
                 .clipped()
+                // Poppin: a chat with many unread messages takes its first position unseen
+                // (`ChatChannelViewModel.unreadOpeningHoldsRows`), then its rows fade in.
+                .opacity(viewModel.unreadOpeningHoldsRows ? 0 : 1)
+                .animation(.easeOut(duration: 0.12), value: viewModel.unreadOpeningHoldsRows)
+                .onAppear {
+                    openAtUnread(viewModel.unreadOpeningTarget, in: scrollView, viewHeight: geo.size.height + bottomInset)
+                }
+                .onChange(of: viewModel.unreadOpeningTarget) { target in
+                    openAtUnread(target, in: scrollView, viewHeight: geo.size.height + bottomInset)
+                }
+                .onPreferenceChange(UnreadOpeningRowHeightKey.self) { height in
+                    guard height > 0 else { return }
+                    viewModel.unreadOpeningRowMeasured(height)
+                    openAtUnread(viewModel.unreadOpeningTarget, in: scrollView, viewHeight: geo.size.height + bottomInset)
+                }
                 .onChange(of: scrolledId) { scrolledId in
                     if let scrolledId = scrolledId {
                         let shouldJump = onJumpToMessage?(scrolledId) ?? false
@@ -414,8 +444,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
           }
 
             if showScrollToLatestButton {
-                factory.makeScrollToBottomButton(
-                    unreadCount: channel.unreadCount.messages,
+                // Poppin: the arrow counts the unread messages still under what the viewer has
+                // been shown, and reads that from an object of its own (`ScrollToLatestArrow`).
+                ScrollToLatestArrow(
+                    factory: factory,
+                    count: viewModel.unreadArrowCount,
                     onScrollToBottom: onScrollToBottom
                 )
             }
@@ -465,6 +498,43 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("MessageListView")
+    }
+
+    /// Poppin: the band of the screen in which a row can be seen, as global y: under the chat's
+    /// floating header (the list's first `messageListTopInset` points lie under it) and over
+    /// the message field, whose top edge is this reader's bottom (the list itself runs on
+    /// under the field).
+    private func rowSight(in geo: GeometryProxy) -> ClosedRange<CGFloat> {
+        let frame = geo.frame(in: .global)
+        let top = frame.minY + messageListTopInset
+        return top...max(top, frame.maxY)
+    }
+
+    /// Poppin: sends the list to the chat's first unread message as it opens
+    /// (`ChatChannelViewModel.unreadOpeningTarget`), with no animation. The row's top comes to
+    /// rest where the chat's first row rests, `messageListTopInset` under the screen's top. The
+    /// scroll view is flipped, so its own bottom edge is the screen's top, and `scrollTo` lays
+    /// one point of the row on the same point of the screen: the row's top stands at the inset
+    /// when that point is 1 - inset / (the screen's height - the row's height). The row tells
+    /// its height once it is laid out (`UnreadOpeningRowHeightKey`, kept by the view model);
+    /// until then the list goes near. A chat whose unread messages all fit on the screen does
+    /// not move.
+    private func openAtUnread(_ target: MessageId?, in scrollView: ScrollViewProxy, viewHeight: CGFloat) {
+        guard let target, let row = viewModel.messages.first(where: { $0.id == target }) else { return }
+        let rowId = row.messageId
+        let inset = messageListTopInset
+        let go = { [viewModel] in
+            // Only while the chat still opens: afterwards the list is the viewer's.
+            guard viewModel.unreadOpeningTarget == target else { return }
+            let room = max(1, viewHeight - viewModel.unreadOpeningRowHeight)
+            scrollView.scrollTo(rowId, anchor: UnitPoint(x: 0.5, y: 1 - min(0.5, inset / room)))
+        }
+        go()
+        // Again once this update's rows are laid out, and while the list is new: a row that
+        // is not in the list yet has no place to go to.
+        for delay in [0, 0.05, 0.15, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: go)
+        }
     }
 
     /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.
@@ -760,6 +830,60 @@ public struct NewMessagesIndicator: View {
         .onDisappear {
             newMessagesStartId = nil
         }
+    }
+}
+
+/// Poppin: the height of the row a chat opens at (`MessageListView.openAtUnread`).
+private struct UnreadOpeningRowHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
+    }
+}
+
+/// Poppin: tells when a row comes into the viewer's sight and when it leaves. A lazy stack lays
+/// out rows around the screen and keeps them, so a row's appearance only says that it exists.
+/// And the list runs on under the chat's header and under the message field, so a row inside
+/// the scroll view is not yet a row one can see: iOS 18's `onScrollVisibilityChange` counted
+/// the rows under the field, and the arrow's count ran up to two ahead (2026-12-05).
+/// In sight means that at least half of the row stands in `sight`, the band of the screen
+/// between the header and the field (global y). A row's global frame is its true place, the
+/// list's flips included: the long-press overlay relies on the same.
+/// A row the stack drops in a jump (the chat's opening, the arrow's tap) is gone before its
+/// geometry tells that it left, so its disappearance tells it too.
+private struct RowVisibility: ViewModifier {
+    let sight: ClosedRange<CGFloat>
+    let action: (Bool) -> Void
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content
+                .onGeometryChange(for: Bool.self) { proxy in
+                    let frame = proxy.frame(in: .global)
+                    let seen = min(frame.maxY, sight.upperBound) - max(frame.minY, sight.lowerBound)
+                    return frame.height > 0 && seen >= frame.height / 2
+                } action: { visible in
+                    action(visible)
+                }
+                .onDisappear { action(false) }
+        } else {
+            content
+                .onAppear { action(true) }
+                .onDisappear { action(false) }
+        }
+    }
+}
+
+/// Poppin: the down arrow with its count. It watches the count itself, so the list around it is
+/// not drawn again each time a row scrolls past.
+struct ScrollToLatestArrow<Factory: ViewFactory>: View {
+    var factory: Factory
+    @ObservedObject var count: UnreadArrowCount
+    var onScrollToBottom: () -> Void
+
+    var body: some View {
+        factory.makeScrollToBottomButton(unreadCount: count.count, onScrollToBottom: onScrollToBottom)
     }
 }
 
