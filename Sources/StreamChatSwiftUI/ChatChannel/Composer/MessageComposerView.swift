@@ -272,6 +272,17 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
           viewModel.selectedRangeLocation = editedMessage?.fullText.utf16.count ?? 0
         }
       }
+      .onChange(of: quotedMessage?.id) { quotedId in
+        // Poppin (2026-12-04): a reply starts with the keyboard up, as in Messages (Jackie: "when
+        // i swipe for the reply i want the keyboard to pop up also"). One place for every way a
+        // reply starts: the swipe on a bubble, Reply in the long press menu, Reply in the photo
+        // viewer. By the id, so a fresh copy of the same message (a reaction landed on it) does
+        // not bring back a keyboard the person put away. Closing the reply leaves the keyboard
+        // as it is.
+        if quotedId != nil {
+          becomeFirstResponder()
+        }
+      }
       .onChange(of: viewModel.composerCommand == nil) { c in
         if viewModel.composerCommand?.id == "/giphy" {
           if !c {
