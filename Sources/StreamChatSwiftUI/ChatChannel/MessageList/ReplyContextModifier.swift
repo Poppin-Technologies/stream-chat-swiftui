@@ -86,8 +86,6 @@ struct ReplyRowLineModifier: ViewModifier {
 
     var channel: ChatChannel
     var info: ReplyLineInfo?
-    /// How far the list has slid the row's bubbles aside (the drag that shows the times).
-    var slide: CGFloat = 0
 
     func body(content: Content) -> some View {
         if utils.messageListConfig.replyThreadEnabled {
@@ -97,8 +95,7 @@ struct ReplyRowLineModifier: ViewModifier {
                 rowPadding: utils.messageListConfig.messagePaddings.horizontal,
                 faceColumnWidth: utils.messageListConfig.messageDisplayOptions.showAvatars(for: channel)
                     ? CGSize.messageAvatarSize.width
-                    : nil,
-                slide: slide
+                    : nil
             ))
         } else {
             content

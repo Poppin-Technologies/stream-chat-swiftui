@@ -433,22 +433,17 @@ public struct ReplyThreadLine: ViewModifier {
     var rowPadding: CGFloat
     /// Width of the faces' column in a chat that shows faces, nil in one that does not.
     var faceColumnWidth: CGFloat?
-    /// How far the row's bubbles are slid aside (the list's drag that shows the times): the
-    /// line goes with them.
-    var slide: CGFloat
 
     public init(
         info: ReplyLineInfo?,
         style: ReplyStyle,
         rowPadding: CGFloat,
-        faceColumnWidth: CGFloat? = nil,
-        slide: CGFloat = 0
+        faceColumnWidth: CGFloat? = nil
     ) {
         self.info = info
         self.style = style
         self.rowPadding = rowPadding
         self.faceColumnWidth = faceColumnWidth
-        self.slide = slide
     }
 
     public func body(content: Content) -> some View {
@@ -475,7 +470,8 @@ public struct ReplyThreadLine: ViewModifier {
                             style: StrokeStyle(lineWidth: style.lineWidth, lineCap: .round, lineJoin: .round)
                         )
                     }
-                    .offset(x: slide)
+                    // The line keeps its place while the list's drag slides the viewer's bubbles
+                    // aside to show the times (2026-12-04; until then it slid with every row).
                     .allowsHitTesting(false)
                 }
             }

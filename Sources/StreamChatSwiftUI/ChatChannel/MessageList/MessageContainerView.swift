@@ -82,15 +82,33 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         }
     }
   
+    /// Poppin (2026-12-04): the message's time as Messages shows it while the list is slid aside
+    /// (`TimeSlideDrag`): level with the bubble, its right edge `TimeSlide.margin` inside the
+    /// screen's. It comes in from beyond the edge with the slide and is not drawn at rest. The
+    /// bubble it hangs on may itself be moving (the viewer's own, or a swipe to reply), so its
+    /// place is worked out from the screen's edge, not from the bubble.
     var offsetDateView: some View {
       GeometryReader { proxy in
         let f = proxy.frame(in: .global)
-        let offsetX = UIScreen.main.bounds.maxX - f.minX + (max(optionalOffset, -55)) + 30
-        if (offsetX > 2) {
-          MessageDateView(message: message)
-            .position(x: offsetX, y: f.midY - f.minY)
-        }
+        let slid = max(min(optionalOffset, 0), -TimeSlide.reach)
+        let centerX = UIScreen.main.bounds.maxX - TimeSlide.margin - TimeSlide.labelWidth / 2 + TimeSlide.reach + slid
+        MessageDateView(message: message)
+          .frame(width: TimeSlide.labelWidth, alignment: .trailing)
+          .opacity(slid < 0 ? 1 : 0)
+          .position(x: centerX - f.minX, y: f.midY - f.minY)
       }
+      .allowsHitTesting(false)
+    }
+
+    /// Poppin (2026-12-04): how far the list's slide that shows the times moves this row. The
+    /// viewer's own bubbles go aside to make room for their times; everyone else's bubbles and the
+    /// chat's own lines stay where they are (Messages).
+    private var timeSlideShift: CGFloat {
+        let isChatLine = message.type == .system || (message.type == .error && message.isBounced == false)
+        guard !isChatLine, message.isRightAligned || factory.isSentByCurrentUser(message: message) else {
+            return 0
+        }
+        return max(min(optionalOffset, 0), -TimeSlide.reach)
     }
   
     public var body: some View {
@@ -123,7 +141,8 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                     if isMessagePinned {
                         MessagePinDetailsView(
                             message: message,
-                            reactionsShown: topReactionsShown
+                            reactionsShown: topReactionsShown,
+                            channel: channel
                         )
                     }
                   
@@ -214,6 +233,11 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                                     channel: channel,
                                     message: message
                                 )
+                                // Poppin (2026-12-04): the check sits close under its bubble (Jackie: "keep the
+                                // checkmark closer to the messages"). The stack above gives 8 pt; this takes it
+                                // down to `gapUnderBubble`. On the mark itself, so a row that draws no mark
+                                // keeps its height.
+                                .padding(.top, MessageReadIndicatorView.gapUnderBubble - 8)
                             }
                         }
                     }
@@ -253,6 +277,9 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
             factory.makeMessageReadersView(channel: channel, message: message, place: readersPlace)
         }
         }
+        // Poppin (2026-12-04): the list's slide that shows the times moves the viewer's own row
+        // aside (the bubble, what hangs under it and the faces). The row's backdrop stays.
+        .offset(x: timeSlideShift)
         .padding(.bottom, rowBottomPadding)
         .padding(.top, isLast ? paddingValue : 0)
         .background(
@@ -678,11 +705,22 @@ fileprivate struct DelaysTouchesButtonStyle: ButtonStyle {
 /// bubble re-ran the whole row's body, on a plain vertical scroll too (same disease as the list's
 /// `TimeSlideDrag` in MessageListView.swift). Here the live value belongs to this modifier, whose body is
 /// the gesture alone; the row hears each change through `onChange` and decides what to do, as before.
+///
+/// One direction per touch (2026-12-04, Jackie: "i cannot scroll up or down and swipe right at same
+/// time"): the drag's first report says whether the touch goes sideways or up and down (`DragAxis`),
+/// and that holds until the finger lifts. Only a sideways touch reaches the row, so a scroll that
+/// drifts to the right no longer pulls the bubble along, and the list holds still under a sideways
+/// touch (`TimeSlideDrag`, which reads the same report).
 private struct ReplySwipeDrag: ViewModifier {
     let minimumDistance: CGFloat
     let isEnabled: Bool
     let onChange: (CGSize) -> Void
-    @GestureState private var offset: CGSize = .zero
+    @GestureState private var drag = Drag()
+
+    private struct Drag: Equatable {
+        var axis: DragAxis?
+        var translation: CGSize = .zero
+    }
 
     init(minimumDistance: CGFloat, isEnabled: Bool, onChange: @escaping (CGSize) -> Void) {
         self.minimumDistance = minimumDistance
@@ -696,7 +734,7 @@ private struct ReplySwipeDrag: ViewModifier {
                 // Poppin (2026-11-21): in the global space, so its start point can be asked of the
                 // photo stacks on screen (`PhotoStackArea`). The row only uses differences.
                 DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
-                    .updating($offset) { value, gestureState, _ in
+                    .updating($drag) { value, state, _ in
                         if !isEnabled {
                             return
                         }
@@ -704,16 +742,22 @@ private struct ReplySwipeDrag: ViewModifier {
                         if PhotoStackArea.contains(value.startLocation) {
                             return
                         }
+                        if state.axis == nil {
+                            state.axis = DragAxis.of(value.translation)
+                        }
+                        guard state.axis == .sideways else {
+                            return
+                        }
                         // Using updating since onEnded is not called if the gesture is canceled.
                         let diff = CGSize(
                             width: value.location.x - value.startLocation.x,
                             height: value.location.y - value.startLocation.y
                         )
-                        gestureState = diff == .zero ? .zero : value.translation
+                        state.translation = diff == .zero ? .zero : value.translation
                     }
             )
-            .onChange(of: offset, perform: { _ in
-                onChange(offset)
+            .onChange(of: drag.translation, perform: { translation in
+                onChange(translation)
             })
     }
 }

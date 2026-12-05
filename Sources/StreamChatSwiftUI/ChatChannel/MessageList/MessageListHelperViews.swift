@@ -68,7 +68,9 @@ struct MessageDateView: View {
   
   var body: some View {
     Text(formatChatMessageDate(date: message.createdAt))
-      .font(.system(size: 10))
+      // Poppin (2026-12-04): Messages' size for the times at the list's right edge (11 pt, measured
+      // on Jackie's picture: "5:31 PM" is 42 pt wide there; 10 pt before).
+      .font(.system(size: 11))
       .foregroundColor(Color(colors.textLowEmphasis))
       .animation(nil)
       .accessibilityIdentifier("MessageDateView")
@@ -93,6 +95,12 @@ struct MessageDateView: View {
 
 /// View that displays the read indicator for a message.
 public struct MessageReadIndicatorView: View {
+    /// Poppin (2026-12-04): how far the check sits under its bubble in the message list (Jackie:
+    /// "keep the checkmark closer to the messages"; it hung 8 pt under). `MessageContainerView`
+    /// places the check by it, and the app's readers' faces, which take the check's place, read it
+    /// too, so the row does not move when one gives way to the other.
+    public static let gapUnderBubble: CGFloat = 2
+
     @Injected(\.images) private var images
     @Injected(\.fonts) private var fonts
     @Injected(\.colors) private var colors
@@ -155,13 +163,17 @@ public struct MessagePinDetailsView: View {
     @Injected(\.colors) private var colors
     @Injected(\.images) private var images
     @Injected(\.fonts) private var fonts
-    
+    @Injected(\.chatClient) private var chatClient
+
     var message: ChatMessage
     var reactionsShown: Bool
-    
-    public init(message: ChatMessage, reactionsShown: Bool) {
+    /// Poppin (2026-12-04): the chat the bubble is in, to find the pinner's name in.
+    var channel: ChatChannel?
+
+    public init(message: ChatMessage, reactionsShown: Bool, channel: ChatChannel? = nil) {
         self.message = message
         self.reactionsShown = reactionsShown
+        self.channel = channel
     }
     
     public var body: some View {
@@ -169,7 +181,7 @@ public struct MessagePinDetailsView: View {
             Image(uiImage: images.pin)
                 .customizable()
                 .frame(maxHeight: 12)
-            Text("\(L10n.Message.Cell.pinnedBy) \(message.pinDetails?.pinnedBy.name ?? L10n.Message.Cell.unknownPin)")
+            Text(Self.line(for: message, in: channel, viewer: chatClient.currentUserId))
                 .font(fonts.footnote)
         }
         .foregroundColor(colors.tintColor)
@@ -177,6 +189,26 @@ public struct MessagePinDetailsView: View {
         .padding(.bottom, reactionsShown ? 16 : 0)
         .padding(.top, 4)
         .accessibilityIdentifier("MessagePinDetailsView")
+    }
+
+    /// Poppin (2026-12-04): who pinned it. The server names the pinner by id alone, so every pin read
+    /// "Pinned by unknown" (Jackie: "why when i pinned my own messages it said pinned by unknown").
+    /// "Pinned by you" for the viewer's own pin; a name when the phone holds one (the pin's own, the
+    /// chat's members, the chat's readers); plain "Pinned" when it holds none.
+    static func line(for message: ChatMessage, in channel: ChatChannel?, viewer: UserId?) -> String {
+        guard let pinner = message.pinDetails?.pinnedBy else { return "Pinned" }
+        if let viewer, pinner.id == viewer {
+            return "\(L10n.Message.Cell.pinnedBy) you"
+        }
+        let names: [String?] = [
+            pinner.name,
+            channel?.lastActiveMembers.first(where: { $0.id == pinner.id })?.name,
+            channel?.reads.first(where: { $0.user.id == pinner.id })?.user.name
+        ]
+        if let name = names.compactMap({ $0 }).first(where: { !$0.isEmpty }) {
+            return "\(L10n.Message.Cell.pinnedBy) \(name)"
+        }
+        return "Pinned"
     }
 }
 

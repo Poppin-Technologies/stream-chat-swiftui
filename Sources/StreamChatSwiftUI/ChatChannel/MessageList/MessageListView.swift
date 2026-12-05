@@ -296,12 +296,15 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                               rowOpensWithName: showsLastInGroupInfo,
                               info: rowInfo
                             ))
-                            .offset(x: max(offsetX, -55))
+                            // Poppin (2026-12-04): the drag that shows the times no longer moves the
+                            // whole row. Each row moves its own bubble (`MessageContainerView`,
+                            // `timeSlideShift`): the viewer's bubbles go aside and everyone else's
+                            // stay, as in Messages.
                             .animation(nil, value: messageDate != nil)
                           }
-                          // Poppin: the thread line runs over the whole row, its date line included,
-                          // and slides with the bubbles.
-                          .modifier(ReplyRowLineModifier(channel: channel, info: rowInfo.line, slide: max(offsetX, -55)))
+                          // Poppin: the thread line runs over the whole row, its date line included.
+                          // It keeps its place while the viewer's bubbles slide aside to show the times.
+                          .modifier(ReplyRowLineModifier(channel: channel, info: rowInfo.line))
                           .flippedUpsideDown()
 
                         }
@@ -373,7 +376,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 }
                 // Poppin: the sideways drag that slides the rows to show their times lives in its own
                 // modifier, so a touch-move no longer re-runs this whole body (see `TimeSlideDrag`).
-                .modifier(TimeSlideDrag(offsetX: $offsetX))
+                .modifier(TimeSlideDrag(
+                    offsetX: $offsetX,
+                    minimumDistance: messageListConfig.messageDisplayOptions.minimumSwipeGestureDistance
+                ))
                 .flippedUpsideDown()
                 .frame(maxWidth: .infinity)
                 .clipped()
@@ -908,41 +914,98 @@ private class MessageRenderingUtil {
     }
 }
 
-/// Poppin (2026-11-20): the list's sideways drag (it slides the rows left to show their times), kept apart
-/// from the list. Its live value was a `@GestureState` of `MessageListView`, read in that view's body, so
-/// EVERY touch-move of a plain vertical scroll re-ran the whole body: every message's id was built again
-/// and every row on screen re-ran its own body. Measured on a chat of 300 messages, build 6200: one slow
-/// drag with the finger down and almost no new row kept the main thread 42 % busy. Here the live value
-/// belongs to this modifier, whose body is the gesture alone, and the list hears of the drag only when
-/// the slide itself changes. Same rule as before: the rows follow a drag 10 pt or more to the left and
-/// spring back when it ends or turns right.
+/// Poppin (2026-11-20): the list's sideways drag (it slides the viewer's bubbles left to show the
+/// times), kept apart from the list. Its live value was a `@GestureState` of `MessageListView`, read in
+/// that view's body, so EVERY touch-move of a plain vertical scroll re-ran the whole body: every
+/// message's id was built again and every row on screen re-ran its own body. Measured on a chat of 300
+/// messages, build 6200: one slow drag with the finger down and almost no new row kept the main thread
+/// 42 % busy. Here the live value belongs to this modifier, whose body is the gesture alone, and the
+/// list hears of the drag only when the slide itself changes.
+///
+/// One direction per touch (2026-12-04, Jackie: "when i scroll down I would accidentally swipe left and
+/// it show the timestamp", "i cannot scroll up or down and swipe right at same time screen stay put"):
+/// the drag's first report says whether the touch goes sideways or up and down (`DragAxis`), and that
+/// holds until the finger lifts. A sideways touch slides the times in once it is 10 pt to the left,
+/// and the list does not scroll under it (`ScrollHold`). A touch that began up or down scrolls the
+/// list and never shows the times, however far it drifts. Until then any 10 pt to the left slid the
+/// rows while the list scrolled.
 private struct TimeSlideDrag: ViewModifier {
     @Binding var offsetX: CGFloat
-    @GestureState private var offset: CGSize = .zero
+    /// The same distance a bubble's swipe to reply waits for (`ReplySwipeDrag`), so both read the
+    /// touch's direction from the same report and never disagree.
+    let minimumDistance: CGFloat
+    @GestureState private var drag = Drag()
+
+    private struct Drag: Equatable {
+        var axis: DragAxis?
+        var width: CGFloat = 0
+    }
 
     func body(content: Content) -> some View {
         content
             .simultaneousGesture(
-                DragGesture(minimumDistance: 10, coordinateSpace: .global)
-                    .updating($offset) { value, gestureState, _ in
+                DragGesture(minimumDistance: minimumDistance, coordinateSpace: .global)
+                    // `updating`, since `onEnded` is not called when the gesture is cancelled: the
+                    // state falls back to its start by itself when the finger lifts.
+                    .updating($drag) { value, state, _ in
                         // Poppin (2026-11-21): a touch that began on a photo stack turns the stack.
                         if PhotoStackArea.contains(value.startLocation) {
                             return
                         }
-                        // Using updating since onEnded is not called if the gesture is canceled.
-                        let diff = CGSize(
-                            width: value.location.x - value.startLocation.x,
-                            height: value.location.y - value.startLocation.y
-                        )
-                        gestureState = diff == .zero ? .zero : value.translation
+                        if state.axis == nil {
+                            state.axis = DragAxis.of(value.translation)
+                        }
+                        if state.axis == .sideways {
+                            state.width = value.translation.width
+                        }
                     }
             )
-            .onChange(of: offset, perform: { _ in
-                let slide: CGFloat = offset.width <= -10 ? offset.width : 0
+            .onChange(of: drag, perform: { now in
+                let slide: CGFloat = now.width <= -10 ? now.width : 0
                 guard slide != offsetX else { return }
                 withAnimation(.interpolatingSpring(stiffness: 170, damping: 20)) {
                     offsetX = slide
                 }
             })
+            .modifier(ScrollHold(isOn: drag.axis == .sideways))
+    }
+}
+
+/// Poppin (2026-12-04): the direction of a touch on the message list, read once from a drag's first
+/// report and kept until the finger lifts. Sideways means at least twice as far sideways as up or
+/// down (within about 27 degrees of level): a scroll that drifts is not a swipe.
+enum DragAxis: Equatable {
+    case sideways
+    case upDown
+
+    static func of(_ translation: CGSize) -> DragAxis {
+        abs(translation.width) >= 2 * abs(translation.height) ? .sideways : .upDown
+    }
+}
+
+/// Poppin (2026-12-04): the numbers of the slide that shows the times, after Messages (Jackie's
+/// picture of 2026-12-04: a grey time at the right edge beside every bubble, the viewer's bubbles
+/// moved aside to make room, everyone else's not moved).
+enum TimeSlide {
+    /// How far the viewer's bubbles go aside.
+    static let reach: CGFloat = 64
+    /// From the screen's edge to the time's right edge.
+    static let margin: CGFloat = 20
+    /// Room for the widest time ("12:59 PM" at 11 pt is 49 pt), set against its right edge.
+    static let labelWidth: CGFloat = 56
+}
+
+/// Poppin (2026-12-04): holds the list still while a sideways drag is on. Before iOS 16 a list has no
+/// such switch and scrolls as it did.
+private struct ScrollHold: ViewModifier {
+    let isOn: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *) {
+            content.scrollDisabled(isOn)
+        } else {
+            content
+        }
     }
 }
