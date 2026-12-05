@@ -46,6 +46,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     @State private var scrollDirection = ScrollDirection.up
     @State private var newMessagesStartId: String?
     @State private var offsetX: CGFloat = 0.0
+    /// Poppin: which call's beat sends the list to the row a chat opens at (`openAtUnread`).
+    @State private var unreadOpeningBeat = UnreadOpeningBeat()
     /// Poppin: whether the typing view is mounted as the newest row (see `syncTypingRow`).
     @State private var typingRowShown = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -151,8 +153,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             // row), so the last 6 of the row's own empty room rest under the bar's edge.
             let bottomInset: CGFloat = composerOverlaysList ? max(0, geo.safeAreaInsets.bottom - composerEdgeTuck) : 0
             let positionAnchor = UnitPoint(x: 0.5, y: bottomInset / max(1, geo.size.height + bottomInset))
-            // Poppin: the band of the screen in which a row can be seen (`RowVisibility`).
-            let sight = rowSight(in: geo)
+            // Poppin: the band of the scroll area in which a row can be seen (`RowVisibility`).
+            // It is made of sizes only. This body reads no position: it used to read the list's
+            // global frame, so a list that moved on the screen (a chat in a dragged sheet) was
+            // drawn again on every frame of the move.
+            let sight = rowSight(height: geo.size.height, runsUnder: composerOverlaysList ? geo.safeAreaInsets.bottom : 0)
             ScrollViewReader { scrollView in
                 ScrollView {
                     LazyVStack(spacing: 0) {
@@ -247,7 +252,7 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                               }
                             }
                             // Poppin: the rows in the viewer's sight, for the count on the down arrow.
-                            .modifier(RowVisibility(sight: sight) { visible in
+                            .modifier(RowVisibility(sight: sight, space: scrollAreaId) { visible in
                               viewModel.handleMessageVisibility(message, visible: visible)
                             })
                             .padding(
@@ -311,12 +316,20 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                           // Poppin: the thread line runs over the whole row, its date line included.
                           // It keeps its place while the viewer's bubbles slide aside to show the times.
                           .modifier(ReplyRowLineModifier(channel: channel, info: rowInfo.line))
-                          // Poppin: the row a chat opens at tells its height, so the list can
-                          // place it to the point (`openAtUnread`).
+                          // Poppin: the row a chat opens at tells its height and how far its top
+                          // stands from its place, so the list can place it to the point and the
+                          // opening ends when it stands there (`openAtUnread`,
+                          // `ChatChannelViewModel.unreadOpeningRowMeasured`).
                           .background(
                             message.id == viewModel.unreadOpeningTarget ?
                             GeometryReader { proxy in
-                              Color.clear.preference(key: UnreadOpeningRowHeightKey.self, value: proxy.size.height)
+                              Color.clear.preference(
+                                key: UnreadOpeningRowPlaceKey.self,
+                                value: UnreadOpeningRowPlace(
+                                  height: proxy.size.height,
+                                  off: (proxy.frame(in: .named(scrollAreaId)).maxY - sight.upperBound).rounded()
+                                )
+                              )
                             }
                             : nil
                           )
@@ -408,9 +421,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 .onChange(of: viewModel.unreadOpeningTarget) { target in
                     openAtUnread(target, in: scrollView, viewHeight: geo.size.height + bottomInset)
                 }
-                .onPreferenceChange(UnreadOpeningRowHeightKey.self) { height in
-                    guard height > 0 else { return }
-                    viewModel.unreadOpeningRowMeasured(height)
+                .onPreferenceChange(UnreadOpeningRowPlaceKey.self) { place in
+                    guard place.height > 0 else { return }
+                    viewModel.unreadOpeningRowMeasured(place.height, off: place.off)
+                    // Again after every report: until the row stands at its place the opening
+                    // goes on, and the list is sent there again.
                     openAtUnread(viewModel.unreadOpeningTarget, in: scrollView, viewHeight: geo.size.height + bottomInset)
                 }
                 .onChange(of: scrolledId) { scrolledId in
@@ -500,14 +515,15 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         .accessibilityIdentifier("MessageListView")
     }
 
-    /// Poppin: the band of the screen in which a row can be seen, as global y: under the chat's
-    /// floating header (the list's first `messageListTopInset` points lie under it) and over
-    /// the message field, whose top edge is this reader's bottom (the list itself runs on
-    /// under the field).
-    private func rowSight(in geo: GeometryProxy) -> ClosedRange<CGFloat> {
-        let frame = geo.frame(in: .global)
-        let top = frame.minY + messageListTopInset
-        return top...max(top, frame.maxY)
+    /// Poppin: the band in which a row can be seen, in the scroll area's own space
+    /// (`scrollAreaId`). The list is flipped, so y = 0 is the list's bottom edge on screen and
+    /// y grows upwards. The list runs on under the message field by `runsUnder` points (the
+    /// field's top edge is the reader's bottom, `height` over the reader's top) and its
+    /// topmost `messageListTopInset` points lie under the chat's floating header: a row can
+    /// be seen between the two.
+    private func rowSight(height: CGFloat, runsUnder: CGFloat) -> ClosedRange<CGFloat> {
+        let top = height + runsUnder - messageListTopInset
+        return runsUnder...max(runsUnder, top)
     }
 
     /// Poppin: sends the list to the chat's first unread message as it opens
@@ -523,18 +539,26 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         guard let target, let row = viewModel.messages.first(where: { $0.id == target }) else { return }
         let rowId = row.messageId
         let inset = messageListTopInset
-        let go = { [viewModel] in
+        let viewModel = self.viewModel
+        // One beat at a time: a later call has newer numbers and takes over.
+        let beat = unreadOpeningBeat
+        beat.turn += 1
+        let turn = beat.turn
+        func go() {
             // Only while the chat still opens: afterwards the list is the viewer's.
-            guard viewModel.unreadOpeningTarget == target else { return }
+            guard viewModel.unreadOpeningTarget == target, beat.turn == turn else { return }
             let room = max(1, viewHeight - viewModel.unreadOpeningRowHeight)
             scrollView.scrollTo(rowId, anchor: UnitPoint(x: 0.5, y: 1 - min(0.5, inset / room)))
+            // Again on a steady beat until the opening ends (the row stands at its place, or
+            // the limit passes): a row that is not laid out yet has no exact place to go to,
+            // and a list that is still coming up may not have moved at all. Until 2026-12-05
+            // the list was sent five times in the first 0.3 seconds and never again: on a
+            // cold start with 37 unread messages none of the five brought the row onto the
+            // screen, the opening ended at its limit, and the chat came to rest 7 messages
+            // past its first unread one.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: go)
         }
         go()
-        // Again once this update's rows are laid out, and while the list is new: a row that
-        // is not in the list yet has no place to go to.
-        for delay in [0, 0.05, 0.15, 0.3] {
-            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: go)
-        }
     }
 
     /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.
@@ -833,12 +857,28 @@ public struct NewMessagesIndicator: View {
     }
 }
 
-/// Poppin: the height of the row a chat opens at (`MessageListView.openAtUnread`).
-private struct UnreadOpeningRowHeightKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
+/// Poppin: the newest call of `MessageListView.openAtUnread`. A reference: taking a turn draws
+/// nothing again.
+private final class UnreadOpeningBeat {
+    var turn = 0
+}
 
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
+/// Poppin: what the row a chat opens at tells of itself (`MessageListView.openAtUnread`).
+private struct UnreadOpeningRowPlace: Equatable {
+    var height: CGFloat = 0
+    /// How far the row's top stands over (+) or under (-) its place, in whole points. Its
+    /// place is the lower edge of the chat's header, the top of `MessageListView.rowSight`.
+    var off: CGFloat = 0
+}
+
+private struct UnreadOpeningRowPlaceKey: PreferenceKey {
+    static var defaultValue = UnreadOpeningRowPlace()
+
+    static func reduce(value: inout UnreadOpeningRowPlace, nextValue: () -> UnreadOpeningRowPlace) {
+        let next = nextValue()
+        if next.height > value.height {
+            value = next
+        }
     }
 }
 
@@ -847,31 +887,87 @@ private struct UnreadOpeningRowHeightKey: PreferenceKey {
 /// And the list runs on under the chat's header and under the message field, so a row inside
 /// the scroll view is not yet a row one can see: iOS 18's `onScrollVisibilityChange` counted
 /// the rows under the field, and the arrow's count ran up to two ahead (2026-12-05).
-/// In sight means that at least half of the row stands in `sight`, the band of the screen
-/// between the header and the field (global y). A row's global frame is its true place, the
-/// list's flips included: the long-press overlay relies on the same.
+/// In sight means that at least half of the row stands in `sight`, the band between the header
+/// and the field in the scroll area's own space (`space`, `MessageListView.rowSight`). The row
+/// measures its own place there, its flip included, so the list's body reads no position.
 /// A row the stack drops in a jump (the chat's opening, the arrow's tap) is gone before its
 /// geometry tells that it left, so its disappearance tells it too.
+///
+/// The measure tells the row's two edges and nothing else. SwiftUI runs it again when the row
+/// moves, not when the band changes, so the band is held against the edges outside it: when
+/// the row moves, whenever the band changes (the list's size, the message field's height) and
+/// when the row appears again. On 2026-12-05, with the band read inside the measure, the first
+/// opening after an install of a chat whose 3 unread messages all fit told no row in sight and
+/// the chat was not marked read. Which of the three it was is not known (a band that changed,
+/// a row that appeared again, or an old row that left after the new one had told, see
+/// `ChatChannelViewModel.handleMessageVisibility`): each is closed here or there.
 private struct RowVisibility: ViewModifier {
     let sight: ClosedRange<CGFloat>
+    let space: String
     let action: (Bool) -> Void
+    @State private var told: RowSightTold
+
+    init(sight: ClosedRange<CGFloat>, space: String, action: @escaping (Bool) -> Void) {
+        self.sight = sight
+        self.space = space
+        self.action = action
+        _told = State(initialValue: RowSightTold(sight: sight))
+    }
 
     func body(content: Content) -> some View {
         if #available(iOS 16.0, *) {
             content
-                .onGeometryChange(for: Bool.self) { proxy in
-                    let frame = proxy.frame(in: .global)
-                    let seen = min(frame.maxY, sight.upperBound) - max(frame.minY, sight.lowerBound)
-                    return frame.height > 0 && seen >= frame.height / 2
-                } action: { visible in
-                    action(visible)
+                .onGeometryChange(for: ClosedRange<CGFloat>.self) { proxy in
+                    let frame = proxy.frame(in: .named(space))
+                    return frame.minY.rounded()...max(frame.minY.rounded(), frame.maxY.rounded())
+                } action: { edges in
+                    told.edges = edges
+                    told.tell(action)
                 }
-                .onDisappear { action(false) }
+                .onChange(of: sight) { sight in
+                    told.sight = sight
+                    told.tell(action)
+                }
+                .onAppear { told.tell(action) }
+                .onDisappear { told.leave(action) }
         } else {
             content
                 .onAppear { action(true) }
                 .onDisappear { action(false) }
         }
+    }
+}
+
+/// Poppin: what a row last measured and told (`RowVisibility`). A reference, so that keeping a
+/// measure draws nothing again.
+private final class RowSightTold {
+    /// The band the row is held against: always the list's newest.
+    var sight: ClosedRange<CGFloat>
+    /// The row's lower and upper edge in the scroll area's space, in whole points.
+    var edges: ClosedRange<CGFloat>?
+    private var inSight = false
+
+    init(sight: ClosedRange<CGFloat>) {
+        self.sight = sight
+    }
+
+    /// Tells `action` when the row came into the band or left it.
+    func tell(_ action: (Bool) -> Void) {
+        var now = false
+        if let edges, edges.upperBound > edges.lowerBound {
+            let seen = min(edges.upperBound, sight.upperBound) - max(edges.lowerBound, sight.lowerBound)
+            now = seen >= (edges.upperBound - edges.lowerBound) / 2
+        }
+        guard now != inSight else { return }
+        inSight = now
+        action(now)
+    }
+
+    /// The row is gone: the stack dropped it, or its screen left.
+    func leave(_ action: (Bool) -> Void) {
+        guard inSight else { return }
+        inSight = false
+        action(false)
     }
 }
 

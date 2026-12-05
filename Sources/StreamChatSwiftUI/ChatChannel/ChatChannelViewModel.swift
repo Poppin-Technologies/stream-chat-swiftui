@@ -51,6 +51,22 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private var lastReadMessageId: String?
     private let throttler = Throttler(interval: 3, broadcastLatestEvent: true)
 
+    // Poppin (2026-12-05): a chat keeps the viewer's place. The server is told how far they
+    // have read while they scroll through unread messages, not only at the newest one
+    // (`tellSeenIfNeeded`).
+    /// What the server is told next about how far the viewer has read.
+    private enum ReadWord: Equatable {
+        /// The newest message is in sight: the whole chat is read.
+        case whole
+        /// The newest message the viewer has been shown, short of the chat's newest one.
+        case upTo(MessageId)
+    }
+    /// The word that waits in the throttler. Leaving the chat sends it at once
+    /// (`sendOwedReadNow`).
+    private var owedRead: ReadWord?
+    /// The last message told as seen, so a row is told once.
+    private var lastSeenTold: MessageId?
+
     // Poppin (2026-12-05): a chat with unread messages opens at the first of them
     // (`beginUnreadOpening`), and the down arrow counts what is still under the screen.
     private enum UnreadOpening {
@@ -78,6 +94,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// it the list places the row to the point (`MessageListView.openAtUnread`).
     public private(set) var unreadOpeningRowHeight: CGFloat = 0
     private var unreadOpeningRowStands = false
+    /// How far the row's top stood from its place when it last told (`unreadOpeningRowMeasured`),
+    /// and how near counts as there: far less than a row, more than the list's rounding.
+    private var unreadOpeningRowOff: CGFloat = .greatestFiniteMagnitude
+    private static let unreadOpeningStandsWithin: CGFloat = 8
     /// From this many unread messages on, the rows wait unseen for their first position: that
     /// many seldom fit on one screen, so the list would show its newest messages and jump.
     private static let unreadOpeningHidesRowsFrom = 8
@@ -90,6 +110,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// The rows the list holds on screen now, and the newest message it has shown since the
     /// chat opened: the count on the down arrow is what stands under that message.
     private var rowsOnScreen = Set<MessageId>()
+    /// How many rows of a message tell that they are in sight (`handleMessageVisibility`).
+    private var rowSightings = [MessageId: Int]()
     private var newestShown: ChatMessage?
     /// The number on the down arrow (`UnreadArrowCount`).
     public let unreadArrowCount = UnreadArrowCount()
@@ -273,6 +295,14 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             name: UIApplication.willEnterForegroundNotification,
             object: nil
         )
+
+        // Poppin: going to the home screen is leaving the chat (`sendOwedReadNow`).
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(applicationDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
         
         if messageController == nil {
             NotificationCenter.default.addObserver(
@@ -381,6 +411,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         messageCachingUtils.clearCache()
     }
     
+    @objc
+    private func applicationDidEnterBackground() {
+        sendOwedReadNow()
+    }
+
     @objc
     private func applicationWillEnterForeground() {
         guard let first = messages.first else { return }
@@ -697,6 +732,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     
     public func onViewDissappear() {
         isActive = false
+        // Poppin: leaving the chat tells at once how far the viewer has read. The throttler
+        // would tell it up to 3 seconds later, or never once this screen is gone.
+        sendOwedReadNow()
     }
     
     public func setActive() {
@@ -765,13 +803,57 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func sendReadEventIfNeeded(for message: ChatMessage) {
         if message.id != lastMessageRead {
             lastMessageRead = message.id
-            throttler.throttle { [weak self] in
-                self?.channelController.markRead()
-                DispatchQueue.main.async {
-                    self?.firstUnreadMessageId = nil
-                }
+            tellRead(.whole)
+        }
+    }
+
+    /// Poppin (2026-12-05, a chat keeps the viewer's place): the newest message the viewer has
+    /// been shown is told to the server while they scroll through unread ones, so a chat left
+    /// halfway keeps only the rest unread and its next opening lands on the first message not
+    /// yet seen. At most one request in 3 seconds (the throttler), and the engine sends
+    /// nothing for a message at or under the read pointer. The newest message in sight reads
+    /// the whole chat, as the list's return to it does (`reachedNewestMessage`).
+    private func tellSeenIfNeeded(_ message: ChatMessage) {
+        guard canMarkRead, isActive, !isMessageThread, UIApplication.shared.applicationState == .active,
+              (channel?.unreadCount.messages ?? 0) > 0
+        else { return }
+        if message.id == messages.first?.id {
+            sendReadEventIfNeeded(for: message)
+        } else if message.id != lastSeenTold {
+            lastSeenTold = message.id
+            tellRead(.upTo(message.id))
+        }
+    }
+
+    /// Hands the server's next word to the throttler. A newer word takes the place of one
+    /// that still waits: it covers it, the viewer's place only moves on.
+    private func tellRead(_ word: ReadWord) {
+        owedRead = word
+        throttler.throttle { [weak self] in
+            DispatchQueue.main.async {
+                self?.sendOwedRead()
             }
         }
+    }
+
+    private func sendOwedRead() {
+        guard let word = owedRead else { return }
+        owedRead = nil
+        switch word {
+        case .whole:
+            channelController.markRead()
+            firstUnreadMessageId = nil
+        case let .upTo(messageId):
+            channelController.markRead(upTo: messageId)
+        }
+    }
+
+    /// The viewer leaves the chat (its screen goes, something covers it, or the app goes to
+    /// the home screen): the word that waits in the throttler goes out now.
+    private func sendOwedReadNow() {
+        guard owedRead != nil else { return }
+        throttler.cancel()
+        sendOwedRead()
     }
     
     private func refreshMessageListIfNeeded() {
@@ -961,14 +1043,35 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// places the row to the point (`MessageListView.openAtUnread`), and the chat stands where
     /// it opens. The rows that left on the way are told off in the same passes, so what is on
     /// screen is read a moment later.
-    public func unreadOpeningRowMeasured(_ height: CGFloat) {
+    ///
+    /// The row stands when its top is at its place (`off`, the row's own measure, is near 0) or
+    /// under it. Under it, once the list has been sent to the row with the row's real height
+    /// (the beat of `openAtUnread` does that within the 0.15 seconds below), the list rests at
+    /// the newest message: every unread message fits on the screen and the list cannot go
+    /// further. A row over its place (under the header, or further up) does not stand, and a
+    /// row that is not laid out tells nothing: the list is sent to it again until the limit.
+    /// Until 2026-12-05 the opening ended 0.15 seconds after the row's first height and
+    /// nothing checked where the row stood by then.
+    public func unreadOpeningRowMeasured(_ height: CGFloat, off: CGFloat) {
         guard unreadOpening == .placed, height > 0 else { return }
         unreadOpeningRowHeight = height
-        guard !unreadOpeningRowStands else { return }
+        unreadOpeningRowOff = off
+        guard unreadOpeningRowIsAtItsPlace, !unreadOpeningRowStands else { return }
         unreadOpeningRowStands = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
-            self?.endUnreadOpening()
+            guard let self, self.unreadOpening == .placed else { return }
+            guard self.unreadOpeningRowIsAtItsPlace else {
+                // The row moved on in the meantime (the stack laid out more rows): the list
+                // is sent to it again, and its next report at its place ends the opening.
+                self.unreadOpeningRowStands = false
+                return
+            }
+            self.endUnreadOpening()
         }
+    }
+
+    private var unreadOpeningRowIsAtItsPlace: Bool {
+        unreadOpeningRowOff <= Self.unreadOpeningStandsWithin
     }
 
     private func endUnreadOpening() {
@@ -999,12 +1102,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// appearance (`handleMessageAppear`) does not tell this: a lazy list lays out rows around
     /// the screen, and every row of a short chat.
     public func handleMessageVisibility(_ message: ChatMessage, visible: Bool) {
-        guard visible else {
+        // A list that builds its rows anew holds a message's old row and its new one for a
+        // moment, and the old one may leave after the new one has told: its leaving takes
+        // back its own word only.
+        let sightings = max(0, (rowSightings[message.id] ?? 0) + (visible ? 1 : -1))
+        rowSightings[message.id] = sightings == 0 ? nil : sightings
+        guard sightings > 0 else {
             rowsOnScreen.remove(message.id)
             return
         }
         rowsOnScreen.insert(message.id)
-        if unreadOpening == .none {
+        if visible, unreadOpening == .none {
             noteShown(message)
         }
     }
@@ -1013,6 +1121,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if let newestShown, newestShown.createdAt >= message.createdAt { return }
         newestShown = message
         refreshUnreadArrowCount()
+        tellSeenIfNeeded(message)
     }
 
     /// The list came back to the newest message (the arrow left). That row may have been laid
