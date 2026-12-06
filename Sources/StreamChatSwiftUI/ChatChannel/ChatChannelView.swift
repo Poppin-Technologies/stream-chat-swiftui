@@ -18,6 +18,10 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
     /// Poppin: the app says a page covers this screen where no disappear says it
     /// (`ChatScreenCovered.swift`).
     @Environment(\.chatScreenIsCovered) private var screenIsCovered
+    /// Poppin: what the app says lies under the floating header at the list's top. The list
+    /// gets what is left of it under the chat's top bar (`listTopInset`).
+    @Environment(\.messageListTopInset) private var messageListTopInset
+    @State private var topBarHeight: CGFloat = 0
 
     @State private var messageDisplayInfo: MessageDisplayInfo?
     @State private var keyboardShown = false
@@ -53,6 +57,10 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                   .zIndex(99)
                 VStack(spacing: 0) {
                     factory.makeChannelTopBar(channel: channel)
+                        .background(GeometryReader { bar in
+                            Color.clear.preference(key: ChannelTopBarHeightKey.self, value: bar.size.height)
+                        })
+                        .onPreferenceChange(ChannelTopBarHeightKey.self) { topBarHeight = $0 }
                     // Poppin: with composerOverlaysList the composer is a bottom safe-area inset
                     // of the conversation, not a sibling below it — the list extends under the
                     // bar (which frosts the bubbles sliding beneath it, like Messages) and
@@ -217,6 +225,16 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
 
     // MARK: - Poppin: conversation + composer pieces
 
+    /// Poppin (2026-12-06): the part of the list's top that lies under the floating header.
+    /// A top bar that shows (a pinned message, the search field's seat) stands over the list
+    /// in one column and pushes it down by its height, so that much less of the list is
+    /// covered: none of it under a pinned bar. Until now the list always kept the whole room,
+    /// and a chat with a pinned bar opened with its first unread message two rows low: its
+    /// place was counted from the header, 120 points over the list's real top edge.
+    private var listTopInset: CGFloat {
+        max(0, messageListTopInset - topBarHeight)
+    }
+
     /// True when the composer overlays the list (`safeAreaInset` is iOS 15+).
     private var overlaysComposer: Bool {
         if #available(iOS 15.0, *) {
@@ -252,6 +270,7 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                 },
                 onJumpToMessage: viewModel.jumpToMessage(messageId:)
             )
+            .environment(\.messageListTopInset, listTopInset)
             .modifier(ReplyBackdropModifier(
                 enabled: utils.messageListConfig.replyThreadEnabled,
                 covered: replyThreadShown,
@@ -367,5 +386,13 @@ extension PresentationMode: Equatable {
 
     public static func == (lhs: PresentationMode, rhs: PresentationMode) -> Bool {
         lhs.isPresented == rhs.isPresented
+    }
+}
+
+/// Poppin: how tall the chat's top bar stands over the list (`ChatChannelView.listTopInset`).
+private struct ChannelTopBarHeightKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = max(value, nextValue())
     }
 }

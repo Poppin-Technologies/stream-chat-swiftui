@@ -579,6 +579,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         return Date() < until
     }
         
+    /// The message whose page a jump has just read, for the two seconds in which the list
+    /// asks for its row (`jumpToMessage`).
+    private var jumpReadPage: (of: String, until: Date)?
+
     public func jumpToMessage(messageId: String) -> Bool {
         if messageId == .unknownMessageId {
             if firstUnreadMessageId == nil, let lastReadMessageId {
@@ -606,8 +610,16 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 scrolledId = nil
                 return true
             }
-            let alreadyLoaded = messages.map(\.id).contains(baseId)
-            if alreadyLoaded && baseId != messageId {
+            if let loaded = messages.first(where: { $0.id == baseId }), baseId != messageId {
+                // Poppin (2026-12-06): the list knows a row by the id of its own message. A
+                // reply names its original by the id of the short copy it carries (no
+                // reactions, another date), which is no row's id, and the list did not
+                // move: it is sent to the row itself.
+                let rowId = loaded.messageId
+                if rowId != messageId {
+                    scrolledId = rowId
+                    return false
+                }
                 if scrolledId == nil {
                     scrolledId = messageId
                 }
@@ -629,10 +641,20 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 if loadingMessagesAround {
                     return false
                 }
+                // Poppin (2026-12-06): a message that is still no row after its page came
+                // (its line is gone, or lies under a cleared chat's start) ends the jump.
+                // Until now the list asked again and the page was read again, two requests
+                // a round, for as long as the chat stood open.
+                if let read = jumpReadPage, read.of == baseId, Date() < read.until {
+                    jumpReadPage = nil
+                    return false
+                }
                 loadingMessagesAround = true
                 channelDataSource.loadPageAroundMessageId(baseId) { [weak self] error in
                     if error != nil {
                         log.error("Error loading messages around message \(messageId)")
+                        // Poppin: a jump that failed is over, the next one may start.
+                        self?.loadingMessagesAround = false
                         return
                     }
                     var toJumpId = messageId
@@ -640,6 +662,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                         toJumpId = message.messageId
                     }
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                        self?.jumpReadPage = (baseId, Date().addingTimeInterval(2))
                         self?.scrolledId = toJumpId
                         self?.loadingMessagesAround = false
                     }

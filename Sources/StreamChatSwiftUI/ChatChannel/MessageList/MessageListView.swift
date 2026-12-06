@@ -458,6 +458,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                                 scrollView.scrollTo(scrolledId, anchor: messageListConfig.scrollingAnchor)
                             }
                         }
+                        if scrolledId != messages.first?.messageId {
+                            goAgain(to: scrolledId, in: scrollView, passes: 2)
+                        }
                     }
                 }
                 .accessibilityIdentifier("MessageListScrollView")
@@ -577,6 +580,24 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: go)
         }
         go()
+    }
+
+    /// Poppin (2026-12-06): a jump goes to its message twice more, once the rows on the way
+    /// have their real heights. The list is a lazy stack: a move across rows that are not
+    /// laid out yet goes by guessed heights and ends beside the message (the first jump
+    /// after the app starts: a pinned message stood one row beside its line, and 0 of 5
+    /// first searches showed the found message). Only while the list is still asked for that
+    /// row (the view model takes `scrolledId` back two seconds after a jump, and a later jump
+    /// changes it) and only while the viewer leaves the list alone: a finger on it ends this.
+    private func goAgain(to rowId: String, in scrollView: ScrollViewProxy, passes: Int) {
+        guard passes > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
+            guard scrolledId == rowId, viewModel.listMotion.isMoving?() != true else { return }
+            withAnimation {
+                scrollView.scrollTo(rowId, anchor: messageListConfig.scrollingAnchor)
+            }
+            goAgain(to: rowId, in: scrollView, passes: passes - 1)
+        }
     }
 
     /// Poppin (2026-12-05): the viewer is at the chat's newest message. The list rests on its
