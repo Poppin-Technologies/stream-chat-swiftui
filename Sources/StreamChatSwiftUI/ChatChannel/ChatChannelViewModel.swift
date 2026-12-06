@@ -155,7 +155,20 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
 
     /// The arrow was tapped (or a message sent) while the loaded messages stood further up:
     /// the chat's newest page takes their place as one change, with no animation of each row.
-    private var goingToNewestPage = false
+    /// The arrow shows the wait (`UnreadArrowCount.waits`).
+    private var goingToNewestPage = false {
+        didSet {
+            if unreadArrowCount.waits != goingToNewestPage {
+                unreadArrowCount.waits = goingToNewestPage
+            }
+        }
+    }
+
+    /// Counts the asks for the chat's newest page: only the last one ends the arrow's wait.
+    private var newestPageAsks = 0
+
+    /// How long the arrow waits for the chat's newest page before it takes a tap again.
+    private static let newestPageWait: TimeInterval = 5
 
     /// Follows the engine's word on where the loaded messages end. Asked after every change
     /// of the messages and after every page: the last page may lift the edge and bring no row.
@@ -526,11 +539,25 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         } else {
             // Poppin: the loaded messages stand further up (or a sync came cut short): the
             // chat's newest page takes their place and the list stands on its newest message.
+            // One request per tap: while that page is on its way the arrow is dimmed and a
+            // second tap asks nothing. After 5 seconds the wait is given up and the arrow
+            // takes a tap again. A page that still lands then is shown, but the list is no
+            // longer sent to its newest message for it: the viewer may have gone elsewhere
+            // meanwhile (a tap on a pinned message), and that place is theirs.
+            guard !goingToNewestPage else { return }
             goingToNewestPage = true
+            newestPageAsks += 1
+            let ask = newestPageAsks
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.newestPageWait) { [weak self] in
+                guard let self, ask == self.newestPageAsks, self.goingToNewestPage else { return }
+                self.goingToNewestPage = false
+                self.newestPageAsks += 1
+            }
             channelDataSource.loadFirstPage { [weak self] error in
                 guard let self else { return }
-                self.goingToNewestPage = false
                 self.refreshReach()
+                guard ask == self.newestPageAsks else { return }
+                self.goingToNewestPage = false
                 self.standsOnNewestPageUntil = error == nil ? Date().addingTimeInterval(1) : nil
                 self.updateScrolledIdToNewestMessage()
             }
@@ -1587,6 +1614,10 @@ extension ChatChannel {
 /// count that falls with every row scrolled past redraws the arrow and not the whole list.
 public final class UnreadArrowCount: ObservableObject {
     @Published public fileprivate(set) var count = 0
+    /// The arrow was tapped from a place deep in the chat and the chat's newest page is on
+    /// its way: the arrow is dimmed and a second tap asks nothing
+    /// (`ChatChannelViewModel.scrollToLastMessage`).
+    @Published public fileprivate(set) var waits = false
 }
 
 /// The type of header shown in the chat channel screen.

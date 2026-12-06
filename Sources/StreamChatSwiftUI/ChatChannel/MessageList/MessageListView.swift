@@ -1067,6 +1067,11 @@ struct ScrollToLatestArrow<Factory: ViewFactory>: View {
 
     var body: some View {
         factory.makeScrollToBottomButton(unreadCount: count.count, onScrollToBottom: onScrollToBottom)
+            // The chat's newest page is on its way (a tap from a place deep in the chat): the
+            // arrow says so. It keeps its touch, so a tap never falls through to the row under
+            // it, and the view model asks nothing for it.
+            .opacity(count.waits ? 0.45 : 1)
+            .animation(.easeOut(duration: 0.15), value: count.waits)
     }
 }
 
