@@ -1394,14 +1394,16 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
 
     /// The count on the down arrow: the chat's unread messages still under the newest message
-    /// the viewer has been shown (the engine counts them, `unreadCount(afterSeeing:)`), and the
-    /// chat's own count before anything was shown. It is 0 once the newest message has shown,
-    /// which is also where the chat is marked read.
+    /// the viewer has been shown, and all of them before anything was shown. The engine counts
+    /// them by the line numbers the phone has (`unreadLineCount(afterSeeing:)`), so a chat
+    /// with 300 unread messages says 300 here while the lists say 99+ (2026-12-06, the real
+    /// count like Telegram's). It is 0 once the newest message has shown, which is also where
+    /// the chat is marked read.
     private func refreshUnreadArrowCount() {
         let unread = channel?.unreadCount.messages ?? 0
         let left: Int
-        if unread > 0, !isMessageThread, let newestShown {
-            left = channelController.unreadCount(afterSeeing: newestShown.id)
+        if unread > 0, !isMessageThread {
+            left = channelController.unreadLineCount(afterSeeing: newestShown?.id)
         } else {
             left = unread
         }
