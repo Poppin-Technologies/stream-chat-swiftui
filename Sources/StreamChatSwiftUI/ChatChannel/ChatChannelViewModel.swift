@@ -136,6 +136,98 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             }
         }
     }
+
+    /// Poppin (2026-12-05, a chat opens at its first unread message at any depth): false while
+    /// the loaded messages do not reach the chat's newest one. The chat then stands open
+    /// further up, at a first unread message deep in a long chat or around a message that was
+    /// jumped to: the list's newest row is NOT the chat's newest message, the arrow stays up
+    /// wherever the list rests, a message that arrives does not join the list, and newer
+    /// messages are read page by page as the viewer comes down (`checkForNewerMessages`).
+    /// `showScrollToLatestButton` keeps its one meaning: the list is scrolled away from its
+    /// own newest row.
+    @Published public private(set) var loadedReachesNewest = true
+
+    /// The viewer is at the chat's newest message: the list rests on its newest row, and that
+    /// row is the chat's newest message.
+    private var atNewestMessage: Bool {
+        !showScrollToLatestButton && loadedReachesNewest
+    }
+
+    /// The arrow was tapped (or a message sent) while the loaded messages stood further up:
+    /// the chat's newest page takes their place as one change, with no animation of each row.
+    private var goingToNewestPage = false
+
+    /// Follows the engine's word on where the loaded messages end. Asked after every change
+    /// of the messages and after every page: the last page may lift the edge and bring no row.
+    private func refreshReach() {
+        let reaches = isMessageThread || channelController.reachesNewestMessage
+        if loadedReachesNewest != reaches {
+            loadedReachesNewest = reaches
+        }
+        refreshPlaceKeeping()
+    }
+
+    /// The row the scroll view says stands at its bottom edge, written by the scroll view
+    /// itself while `keepsPlaceWhilePaging` (`MessageListView` binds its position to it). It
+    /// is no published value on purpose: it changes with every row that passes the edge, and
+    /// nothing is drawn from it.
+    public final class HeldRow {
+        public var id: String?
+    }
+
+    public let heldRow = HeldRow()
+
+    /// Tells whether the message list is being moved: a finger is on it, or it still runs on
+    /// after one (`ScrollMotionProbe` finds the scroll view that draws the list). Nil until
+    /// that scroll view was found: rows then join at once.
+    public final class ListMotion {
+        public var isMoving: (() -> Bool)?
+    }
+
+    public let listMotion = ListMotion()
+
+    /// A page of newer messages is asked for and has not come back yet.
+    private var newerPageInFlight = false
+
+    /// Rows have come while the list was being moved: they wait until it rests
+    /// (`holdsRowsBack`).
+    private var newerRowsWait = false
+
+    /// The newest message shown when the last page of newer messages was asked for. The next
+    /// page is asked for by itself only when that one has brought a newer row: a page that
+    /// failed is asked for again by the next row that comes into sight, never in a loop.
+    private var newestBeforeNewerPage: MessageId?
+
+    /// Counts the settlings of newer pages: only the last one asked for acts.
+    private var newerSettling = 0
+
+    /// How long the screen waits before it asks again for a page of newer messages that
+    /// brought none (`checkForNewerMessagesAtRest`).
+    private var newerPageRetryPause: TimeInterval = 0
+
+    /// How many rows before the end of the loaded messages the next page is asked for: more
+    /// than a screen holds (about 10 rows), so the page is there when the list next rests.
+    private static let newerMessagesLead = 12
+
+    /// The list keeps its place while pages of newer messages join under it: all the while
+    /// the loaded messages end under the chat's newest one, and until the last page has
+    /// settled, the scroll view follows the row at its bottom edge by itself and holds that
+    /// row where it stands when rows join under it. It holds a list that rests, and no
+    /// other: rows that join while the list is moved throw it ahead, so they wait
+    /// (`holdsRowsBack`). Until 2026-12-05 the position was bound for the half second of a
+    /// load only, and sent to the row that had asked for the page, some seven rows under the
+    /// screen, with a snap to whole screens while it loaded. Not while a chat still takes
+    /// its first position: that is `MessageListView.openAtUnread`'s.
+    @Published public private(set) var keepsPlaceWhilePaging = false
+
+    private func refreshPlaceKeeping() {
+        let keeps = (!loadedReachesNewest || loadingNextMessages) && unreadOpening == .none
+        guard keepsPlaceWhilePaging != keeps else { return }
+        keepsPlaceWhilePaging = keeps
+        if !keeps {
+            heldRow.id = nil
+        }
+    }
     /// Set when the initial channel load failed with nothing to render - drives the error/Retry
     /// state (copy per case) instead of an infinite loading view. Stays nil when the app's
     /// `Utils.channelLoadFailureHandler` took the failure over (toast + pop).
@@ -215,6 +307,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
 
     @Published public var shouldShowTypingIndicator = false
+    /// Poppin: the list no longer reads this since 2026-12-05 (it holds its place by
+    /// `heldRow`). Kept for the callers that hand it to `MessageListView`.
     @Published public var scrollPosition: String?
     @Published public private(set) var loadingNextMessages: Bool = false
     @Published public var firstUnreadMessageId: String? {
@@ -421,7 +515,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         guard let first = messages.first else { return }
         // Poppin: only at the newest message. Coming back to the app while scrolled up among
         // unread messages is not reading them (the count on the arrow would go with it).
-        if canMarkRead && !showScrollToLatestButton {
+        if canMarkRead && atNewestMessage {
             sendReadEventIfNeeded(for: first)
         }
     }
@@ -430,10 +524,32 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if channelDataSource.hasLoadedAllNextMessages {
             updateScrolledIdToNewestMessage()
         } else {
-            channelDataSource.loadFirstPage { [weak self] _ in
-                self?.scrolledId = self?.messages.first?.messageId
+            // Poppin: the loaded messages stand further up (or a sync came cut short): the
+            // chat's newest page takes their place and the list stands on its newest message.
+            goingToNewestPage = true
+            channelDataSource.loadFirstPage { [weak self] error in
+                guard let self else { return }
+                self.goingToNewestPage = false
+                self.refreshReach()
+                self.standsOnNewestPageUntil = error == nil ? Date().addingTimeInterval(1) : nil
+                self.updateScrolledIdToNewestMessage()
             }
         }
+    }
+
+    /// Poppin: the chat's newest page has just taken the list's place. For a moment after it
+    /// the list is stood on its newest message, not moved there: a move across rows that are
+    /// not laid out yet ends beside it (2026-12-05: the arrow's tap in a chat opened 150
+    /// unread deep rested one row short, the newest message under the field and the arrow
+    /// still up; a second tap, across rows that were laid out, rested on it).
+    private var standsOnNewestPageUntil: Date?
+
+    /// True once: asked by the list for the scroll to the newest message that follows such a
+    /// change of pages (`MessageListView`, where `scrolledId` is followed).
+    public func takeStandOnNewestPage() -> Bool {
+        defer { standsOnNewestPageUntil = nil }
+        guard let until = standsOnNewestPageUntil else { return false }
+        return Date() < until
     }
         
     public func jumpToMessage(messageId: String) -> Bool {
@@ -518,6 +634,15 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         let message = messages[index]
         if scrollDirection == .up {
             checkForOlderMessages(index: index)
+            // Poppin: while the loaded messages end under the chat's newest one, a row near
+            // their end asks for the next page whatever the list's direction says. The
+            // direction only turns on a fast scroll (more than 15 points between two
+            // reports), and a chat opened at its first unread message starts as "up": a
+            // viewer who reads down slowly would stand at the end of the loaded messages
+            // with nothing coming.
+            if !loadedReachesNewest {
+                checkForNewerMessages(index: index)
+            }
         } else {
             checkForNewerMessages(index: index)
         }
@@ -531,8 +656,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             let isActive = UIApplication.shared.applicationState == .active
             // Poppin: only with the newest message in sight. A lazy list lays this row out
             // while the viewer is still some rows up (in a short chat, all the while); the
-            // read then goes out when the arrow leaves (`reachedNewestMessage`).
-            if isActive && canMarkRead && !showScrollToLatestButton {
+            // read then goes out when the arrow leaves (`reachedNewestMessage`). Not while a
+            // page of newer messages joins either: its rows are laid out under the viewer's
+            // place before the list has told that it no longer rests on its newest row.
+            if isActive && canMarkRead && atNewestMessage && !loadingNextMessages {
                 sendReadEventIfNeeded(for: message)
             }
         }
@@ -616,13 +743,47 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if !isActive {
             return
         }
-        
+
+        if holdsRowsBack() {
+            return
+        }
+        show(messages, changes: changes)
+    }
+
+    /// Poppin: rows that join under the viewer's place while the list is moved throw it ahead
+    /// by their height. The scroll view holds a row's place when rows join under it
+    /// (`keepsPlaceWhilePaging`), but only while it rests: a finger on the list, and the run
+    /// after a finger has let go, write their own position over that. Seen on walks through
+    /// 300 unread messages (2026-12-05): in the first four, 7 of 42 pages threw the list
+    /// about 25 messages ahead. With rows held back while a finger was down, the 8 pages that
+    /// then waited held their place, and the one that still jumped had landed in the moment
+    /// after the finger let go. With every showing of rows behind this one door (the page's
+    /// own word, its completion, and the read marks' refresh in `checkReadIndicators`), the
+    /// fifth walk read all 300 in order. So rows that come while a page of newer messages is
+    /// due or settles wait until the list rests: true when they do. Not on the way to the
+    /// newest page (the arrow's tap, a send): that page takes the list's place whole and the
+    /// list is stood on its newest row.
+    private func holdsRowsBack() -> Bool {
+        guard loadingNextMessages, !goingToNewestPage, listMotion.isMoving?() == true else { return false }
+        if !newerRowsWait {
+            newerRowsWait = true
+            waitForRest()
+        }
+        return true
+    }
+
+    /// Shows the engine's messages and does what follows every change of them.
+    private func show(
+        _ messages: LazyCachedMapCollection<ChatMessage>,
+        changes: [ListChange<ChatMessage>],
+        animation: AnimationChange? = nil
+    ) {
         if let message = messageController?.message {
             var array = Array(messages)
             array.append(message)
             self.messages = LazyCachedMapCollection(source: array, map: { $0 })
         } else {
-            let animationState = shouldAnimate(changes: changes)
+            let animationState = animation ?? shouldAnimate(changes: changes)
             if animationState == .animated {
                 withAnimation {
                     self.messages = messages
@@ -635,9 +796,12 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         
         refreshMessageListIfNeeded()
         
+        refreshReach()
+
         // Poppin: not while a chat with unread messages still looks for its first position,
-        // which is its first unread message and not the newest.
-        if !showScrollToLatestButton && scrolledId == nil && !loadingNextMessages && unreadOpening == .none {
+        // which is its first unread message and not the newest. And only at the chat's
+        // newest message: the newest row of messages that end further up is no place to go.
+        if atNewestMessage && scrolledId == nil && !loadingNextMessages && unreadOpening == .none {
             updateScrolledIdToNewestMessage()
         }
         
@@ -704,6 +868,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         listIsUp = true
         placeUnreadOpening()
         armUnreadOpeningLimit()
+        // Poppin: a page of newer messages that settled while the screen was away asked for
+        // no next one.
+        checkForNewerMessagesAtRest()
         refreshUnreadArrowCount()
         checkNameChange()
         if retiredWhileInactive {
@@ -739,6 +906,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     
     public func setActive() {
         isActive = true
+        // Poppin: what changed while the screen was not active was not followed.
+        refreshReach()
     }
     
     // MARK: - private
@@ -766,21 +935,99 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if channelDataSource.hasLoadedAllNextMessages {
             return
         }
-        if loadingNextMessages || (index > 5) {
+        // Poppin: not while the chat still takes its first position. The rows at the end of
+        // the loaded messages are laid out before the list goes to the first unread message,
+        // and the anchor of a newer page would pull the list away from it.
+        if loadingNextMessages || (index > Self.newerMessagesLead) || unreadOpening != .none {
             return
         }
         loadingNextMessages = true
-        
-        if scrollPosition != messages.first?.messageId {
-            scrollPosition = messages[index].messageId
+        // Poppin: the list keeps its place by the row the scroll view itself says stands at
+        // its bottom edge (`heldRow`). Only where the position was not bound until now (a
+        // thread, a sync that came cut short) is the row that asked for the page named.
+        if !keepsPlaceWhilePaging, heldRow.id == nil {
+            heldRow.id = messages[index].messageId
         }
+        refreshPlaceKeeping()
 
+        let newestBefore = messages.first?.id
+        newestBeforeNewerPage = newestBefore
+        newerPageInFlight = true
         channelDataSource.loadNextMessages(limit: Self.newerMessagesLimit) { [weak self] _ in
             guard let self = self else { return }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-                self.loadingNextMessages = false
+            self.newerPageInFlight = false
+            // Rows that wait are not shown yet: where the loaded messages end is told with
+            // them, and their showing settles the page (`waitForRest`). The last page may
+            // lift the edge and bring no row, so the list's motion is asked here too.
+            if self.newerRowsWait || self.holdsRowsBack() {
+                return
+            }
+            self.refreshReach()
+            self.settleNewerPage()
+        }
+    }
+
+    /// Half a second after a page of newer messages has joined, the list has laid its rows
+    /// out: the next page may be asked for, and is when rows near the end are in sight.
+    private func settleNewerPage() {
+        newerSettling += 1
+        let settling = newerSettling
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+            guard let self, settling == self.newerSettling, !self.newerRowsWait, !self.newerPageInFlight else { return }
+            self.loadingNextMessages = false
+            self.refreshPlaceKeeping()
+            self.checkForNewerMessagesAtRest()
+        }
+    }
+
+    /// Looks ten times a second whether the list has come to rest, and shows the rows that
+    /// waited for it. The scroll view tells its gestures to SwiftUI alone, so nothing here
+    /// can listen for the end of one.
+    private func waitForRest() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { [weak self] in
+            guard let self, self.newerRowsWait else { return }
+            if self.listMotion.isMoving?() == true {
+                self.waitForRest()
+                return
+            }
+            self.newerRowsWait = false
+            if self.isActive {
+                self.show(self.channelDataSource.messages, changes: [], animation: .notAnimated)
+            }
+            // A page that is still on its way settles when it lands.
+            if !self.newerPageInFlight {
+                self.settleNewerPage()
             }
         }
+    }
+
+    /// Poppin: a page of newer messages has joined, and the viewer may have come to its end
+    /// meanwhile (a row that appears while a page loads asks for nothing). With one of the
+    /// last rows in sight the next page is asked for now. A page that brought no newer message
+    /// (it failed, the phone was offline) is asked for again while such a row stays in sight:
+    /// no row comes into sight there to ask, and the viewer would stand at the end of the
+    /// loaded messages with only the arrow left, which skips what lies between. Never in a
+    /// loop: after 2 seconds, doubled each time up to 16, and from the start again once a
+    /// page has brought a message.
+    private func checkForNewerMessagesAtRest() {
+        guard isActive, !loadedReachesNewest, let index = lastRowInSight() else { return }
+        if messages.first?.id != newestBeforeNewerPage {
+            newerPageRetryPause = 0
+            checkForNewerMessages(index: index)
+            return
+        }
+        newerPageRetryPause = min(16, max(2, newerPageRetryPause * 2))
+        let newest = newestBeforeNewerPage
+        DispatchQueue.main.asyncAfter(deadline: .now() + newerPageRetryPause) { [weak self] in
+            guard let self, self.isActive, !self.loadedReachesNewest, self.messages.first?.id == newest,
+                  let index = self.lastRowInSight() else { return }
+            self.checkForNewerMessages(index: index)
+        }
+    }
+
+    /// The place of a row near the end of the loaded messages that is in sight, if one is.
+    private func lastRowInSight() -> Int? {
+        (0..<min(Self.newerMessagesLead + 1, messages.count)).first { rowsOnScreen.contains(messages[$0].id) }
     }
     
     private func save(lastDate: Date) {
@@ -812,12 +1059,14 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// halfway keeps only the rest unread and its next opening lands on the first message not
     /// yet seen. At most one request in 3 seconds (the throttler), and the engine sends
     /// nothing for a message at or under the read pointer. The newest message in sight reads
-    /// the whole chat, as the list's return to it does (`reachedNewestMessage`).
+    /// the whole chat, as the list's return to it does (`reachedNewestMessage`), while the
+    /// loaded messages reach the chat's newest one. While they end further up, their newest
+    /// row is a message like any other: the chat is read up to it.
     private func tellSeenIfNeeded(_ message: ChatMessage) {
         guard canMarkRead, isActive, !isMessageThread, UIApplication.shared.applicationState == .active,
               (channel?.unreadCount.messages ?? 0) > 0
         else { return }
-        if message.id == messages.first?.id {
+        if message.id == messages.first?.id, loadedReachesNewest {
             sendReadEventIfNeeded(for: message)
         } else if message.id != lastSeenTold {
             lastSeenTold = message.id
@@ -873,7 +1122,13 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 return
             }
             if readsString != newReadsString && isActive {
-                messages = channelDataSource.messages
+                // Poppin: the read marks are drawn from the messages, so these are shown anew.
+                // Not while rows wait until the list rests (`holdsRowsBack`): the viewer's own
+                // reads come back every few seconds of a scroll, and this showed the waiting
+                // rows under a moving list. They are shown, with the marks, when it rests.
+                if !newerRowsWait, !holdsRowsBack() {
+                    messages = channelDataSource.messages
+                }
                 readsString = newReadsString
             }
         default:
@@ -1006,6 +1261,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             loadingFirstUnread = true
             channelController.loadFirstUnreadMessage { [weak self] _ in
                 self?.loadingFirstUnread = false
+                self?.refreshReach()
                 self?.placeUnreadOpening()
             }
             return
@@ -1075,6 +1331,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
 
     private func endUnreadOpening() {
+        // Poppin: from here on the list keeps its place by itself while newer pages join.
+        defer { refreshPlaceKeeping() }
         guard unreadOpening != .none else { return }
         unreadOpening = .none
         if unreadOpeningTarget != nil {
@@ -1091,7 +1349,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         refreshUnreadArrowCount()
         // The list rests at the newest message (every unread one fits on the screen): that row
         // appeared while nothing could be marked read, and it will not appear again.
-        if let first = messages.first, rowsOnScreen.contains(first.id), !showScrollToLatestButton,
+        if let first = messages.first, rowsOnScreen.contains(first.id), atNewestMessage,
            UIApplication.shared.applicationState == .active {
             sendReadEventIfNeeded(for: first)
         }
@@ -1128,7 +1386,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// out all the while, so it tells nothing by appearing: here the newest message counts as
     /// shown and the chat as read.
     private func reachedNewestMessage() {
-        guard unreadOpening == .none, !isMessageThread, let first = messages.first else { return }
+        guard unreadOpening == .none, !isMessageThread, loadedReachesNewest, let first = messages.first else { return }
         noteShown(first)
         if canMarkRead, UIApplication.shared.applicationState == .active {
             sendReadEventIfNeeded(for: first)
@@ -1165,7 +1423,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
     
     private func shouldAnimate(changes: [ListChange<ChatMessage>]) -> AnimationChange {
-        if !utils.messageListConfig.messageDisplayOptions.animateChanges || loadingNextMessages {
+        if !utils.messageListConfig.messageDisplayOptions.animateChanges || loadingNextMessages || goingToNewestPage {
             return .notAnimated
         }
         

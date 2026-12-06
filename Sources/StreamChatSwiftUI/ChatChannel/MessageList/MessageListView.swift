@@ -342,7 +342,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                         .frame(height: messageListTopInset)
                     }
                     .modifier(factory.makeMessageListModifier())
-                    .modifier(ScrollTargetLayoutModifier(enabled: loadingNextMessages))
+                    .modifier(ScrollTargetLayoutModifier(enabled: viewModel.keepsPlaceWhilePaging))
+                    // Poppin: finds the scroll view that draws these rows, so rows that join
+                    // under the screen can wait until the list rests (`ChatChannelViewModel.listMotion`).
+                    .background(ScrollMotionProbe(motion: viewModel.listMotion).frame(width: 0, height: 0).allowsHitTesting(false))
                     // Poppin: the scroll offset and width probe rides BEHIND the rows. As a child of the
                     // scroll view it was a row of its own: 10pt (a GeometryReader's size when nothing
                     // proposes one) plus the stack's 8pt spacing, so every chat kept 18pt of empty room
@@ -368,7 +371,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                     }
                   }
                 }
-                .modifier(ScrollPositionModifier(scrollPosition: loadingNextMessages ? $scrollPosition : .constant(nil), anchor: positionAnchor))
+                // Poppin: bound all the while the list keeps its place under joining pages
+                // (`ChatChannelViewModel.keepsPlaceWhilePaging`), to a row id that redraws
+                // nothing when the scroll view writes it.
+                .modifier(ScrollPositionModifier(scrollPosition: viewModel.keepsPlaceWhilePaging ? heldRowBinding : .constant(nil), anchor: positionAnchor))
                 .coordinateSpace(name: scrollAreaId)
                 .onPreferenceChange(WidthPreferenceKey.self) { value in
                     if let value = value, value != width {
@@ -434,6 +440,16 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                         if !shouldJump {
                             return
                         }
+                        // Poppin: a newest page that has just taken the list's place is stood on, not
+                        // moved to (`ChatChannelViewModel.takeStandOnNewestPage`): at once, and once more
+                        // when its rows are laid out.
+                        if scrolledId == messages.first?.messageId, viewModel.takeStandOnNewestPage() {
+                            standOnNewest(scrollView, bottomInset: bottomInset)
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                                standOnNewest(scrollView, bottomInset: bottomInset)
+                            }
+                            return
+                        }
                         withAnimation {
                             if bottomInset > 0, scrolledId == messages.first?.messageId {
                                 // Newest message = the rest position, keeping the room under the bar.
@@ -458,9 +474,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             }
           }
 
-            if showScrollToLatestButton {
+            if !atNewestMessage {
                 // Poppin: the arrow counts the unread messages still under what the viewer has
                 // been shown, and reads that from an object of its own (`ScrollToLatestArrow`).
+                // It stays up wherever the list rests while the loaded messages end under
+                // the chat's newest one (`atNewestMessage`).
                 ScrollToLatestArrow(
                     factory: factory,
                     count: viewModel.unreadArrowCount,
@@ -476,13 +494,13 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             }
         }
         .onAppear {
-            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: !showScrollToLatestButton, animated: false)
+            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: atNewestMessage, animated: false)
         }
         .onChange(of: shouldShowTypingIndicator) { typing in
-            syncTypingRow(typing: typing, atNewest: !showScrollToLatestButton, animated: true)
+            syncTypingRow(typing: typing, atNewest: atNewestMessage, animated: true)
         }
-        .onChange(of: showScrollToLatestButton) { away in
-            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: !away, animated: true)
+        .onChange(of: atNewestMessage) { atNewest in
+            syncTypingRow(typing: shouldShowTypingIndicator, atNewest: atNewest, animated: true)
         }
         .onChange(of: messages.count) { m in
           print(messages.first?.text)
@@ -559,6 +577,31 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05, execute: go)
         }
         go()
+    }
+
+    /// Poppin (2026-12-05): the viewer is at the chat's newest message. The list rests on its
+    /// newest row AND that row is the chat's newest message: a chat opened at a first unread
+    /// message deep down, or around a message that was jumped to, holds messages that end
+    /// further up (`ChatChannelViewModel.loadedReachesNewest`). There the arrow stays up
+    /// wherever the list rests, and a typing row is no row of the list.
+    private var atNewestMessage: Bool {
+        !showScrollToLatestButton && viewModel.loadedReachesNewest
+    }
+
+    /// Poppin: the list's rest position, taken without a move.
+    private func standOnNewest(_ scrollView: ScrollViewProxy, bottomInset: CGFloat) {
+        if bottomInset > 0 {
+            scrollView.scrollTo(messageListBottomInsetId, anchor: .top)
+        } else if let newest = messages.first?.messageId {
+            scrollView.scrollTo(newest, anchor: messageListConfig.scrollingAnchor)
+        }
+    }
+
+    /// Poppin: the scroll view's own word on the row at its bottom edge, kept where a write
+    /// redraws nothing (`ChatChannelViewModel.heldRow`).
+    private var heldRowBinding: Binding<String?> {
+        let held = viewModel.heldRow
+        return Binding(get: { held.id }, set: { held.id = $0 })
     }
 
     /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.
@@ -800,20 +843,64 @@ struct ScrollPositionModifier: ViewModifier {
     }
 }
 
-struct ScrollTargetLayoutModifier: ViewModifier {
-    
-    var enabled: Bool
-    
-    func body(content: Content) -> some View {
-        if !enabled {
-            return content
+/// Poppin (2026-12-05): tells `ChatChannelViewModel.ListMotion` whether the list is being
+/// moved. A view of no size among the rows: the first scroll view above it is the one that
+/// draws them, and its own words tell (a finger on it, moving or not, and the run after a
+/// finger has let go).
+struct ScrollMotionProbe: UIViewRepresentable {
+    let motion: ChatChannelViewModel.ListMotion
+
+    func makeUIView(context: Context) -> ProbeView {
+        ProbeView(motion: motion)
+    }
+
+    func updateUIView(_ view: ProbeView, context: Context) {}
+
+    final class ProbeView: UIView {
+        private let motion: ChatChannelViewModel.ListMotion
+
+        init(motion: ChatChannelViewModel.ListMotion) {
+            self.motion = motion
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
         }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) {
+            fatalError("init(coder:) is not used")
+        }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            guard window != nil else { return }
+            var above = superview
+            while let view = above, !(view is UIScrollView) {
+                above = view.superview
+            }
+            guard let scrollView = above as? UIScrollView else { return }
+            motion.isMoving = { [weak scrollView] in
+                guard let scrollView else { return false }
+                return scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+            }
+        }
+    }
+}
+
+/// Poppin (2026-12-05): the rows are scroll targets while `enabled`, so the scroll view can
+/// name the row at its edge and hold it (`ScrollPositionModifier`). One view type whatever
+/// `enabled` says: the list is never built anew when it turns. The paging behaviour that came
+/// with it is gone: with the rows as targets all the while a chat stands away from its newest
+/// message, it would snap every scroll there to whole screens.
+struct ScrollTargetLayoutModifier: ViewModifier {
+
+    var enabled: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
         if #available(iOS 17, *) {
-            return content
-                .scrollTargetLayout(isEnabled: enabled)
-                .scrollTargetBehavior(.paging)
+            content.scrollTargetLayout(isEnabled: enabled)
         } else {
-            return content
+            content
         }
     }
 }
