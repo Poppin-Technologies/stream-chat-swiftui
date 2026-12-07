@@ -797,6 +797,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if holdsRowsBack() {
             return
         }
+        if loadingNextMessages, messages.count != self.messages.count {
+            holdRowInSight()
+        }
         show(messages, changes: changes)
     }
 
@@ -994,9 +997,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         loadingNextMessages = true
         // Poppin: the list keeps its place by the row the scroll view itself says stands at
         // its bottom edge (`heldRow`). Only where the position was not bound until now (a
-        // thread, a sync that came cut short) is the row that asked for the page named.
+        // thread, a sync that came cut short) is a row named: the newest one in sight, since
+        // the row that asked can stand up to `newerMessagesLead` rows ahead of the screen.
         if !keepsPlaceWhilePaging, heldRow.id == nil {
-            heldRow.id = messages[index].messageId
+            heldRow.id = messages[newestRowInSight() ?? index].messageId
         }
         refreshPlaceKeeping()
 
@@ -1042,6 +1046,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             }
             self.newerRowsWait = false
             if self.isActive {
+                self.holdRowInSight()
                 self.show(self.channelDataSource.messages, changes: [], animation: .notAnimated)
             }
             // A page that is still on its way settles when it lands.
@@ -1078,6 +1083,27 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// The place of a row near the end of the loaded messages that is in sight, if one is.
     private func lastRowInSight() -> Int? {
         (0..<min(Self.newerMessagesLead + 1, messages.count)).first { rowsOnScreen.contains(messages[$0].id) }
+    }
+
+    /// The newest shown row that is on screen, anywhere in the list (`lastRowInSight` looks at
+    /// the list's newest end only).
+    private func newestRowInSight() -> Int? {
+        messages.firstIndex { rowsOnScreen.contains($0.id) }
+    }
+
+    /// Poppin (2026-12-06): the scroll view keeps `heldRow` in place when rows of a newer page
+    /// join, and it names that row itself. At the end of the loaded rows (a hard flick runs
+    /// and bounces there) it names the bottom inset's spacer instead, and on a jump nothing
+    /// yet. The joined page then pushed in under the viewer: the list stood a page ahead,
+    /// where the next page was asked for, and so on (4 pages in 4 seconds with no touch on a
+    /// logged walk, 2026-12-06). Right before such rows are shown, the newest row in sight is
+    /// named when the held one is not beside it: on two logged walks all 5 such joins kept
+    /// their place.
+    private func holdRowInSight() {
+        guard keepsPlaceWhilePaging, !goingToNewestPage, let sight = newestRowInSight() else { return }
+        let beside = max(0, sight - 2)...min(messages.count - 1, sight + 2)
+        if let id = heldRow.id, beside.contains(where: { messages[$0].messageId == id }) { return }
+        heldRow.id = messages[sight].messageId
     }
     
     private func save(lastDate: Date) {
@@ -1159,6 +1185,12 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         let count = messages.count
         if count > lastRefreshThreshold {
             lastRefreshThreshold = lastRefreshThreshold + refreshThreshold
+            // Poppin (2026-12-06): a new `listId` builds every row again. While the scroll view
+            // keeps the viewer's place (`keepsPlaceWhilePaging`) it then has to find the held
+            // row among rows it has not measured: on logged walks 7 of 10 such joins lost the
+            // place, 50 to 200 messages back. A growth past the mark is let go there: the next
+            // mark builds again.
+            if keepsPlaceWhilePaging { return }
             listId = UUID().uuidString
         }
     }
