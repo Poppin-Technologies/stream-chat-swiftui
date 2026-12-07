@@ -593,6 +593,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         guard passes > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             guard scrolledId == rowId, viewModel.listMotion.isMoving?() != true else { return }
+            // The list is sent again: the scroll view follows no row of its own after it.
+            viewModel.heldRow.namedByList = false
             withAnimation {
                 scrollView.scrollTo(rowId, anchor: messageListConfig.scrollingAnchor)
             }
@@ -619,10 +621,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     }
 
     /// Poppin: the scroll view's own word on the row at its bottom edge, kept where a write
-    /// redraws nothing (`ChatChannelViewModel.heldRow`).
+    /// redraws nothing (`ChatChannelViewModel.heldRow`). The view model hears each word: it
+    /// tells that the viewer moved the list (`ChatChannelViewModel.listNamedHeldRow`).
     private var heldRowBinding: Binding<String?> {
-        let held = viewModel.heldRow
-        return Binding(get: { held.id }, set: { held.id = $0 })
+        let viewModel = self.viewModel
+        return Binding(get: { viewModel.heldRow.id }, set: { viewModel.listNamedHeldRow($0) })
     }
 
     /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.

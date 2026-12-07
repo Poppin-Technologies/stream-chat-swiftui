@@ -123,7 +123,15 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     public var channelController: ChatChannelController
     public var messageController: ChatMessageController?
     
-    @Published public var scrolledId: String?
+    @Published public var scrolledId: String? {
+        didSet {
+            // Poppin: the list is sent to this row, so the scroll view follows no row of its
+            // own from here on (`HeldRow.namedByList`).
+            if scrolledId != nil {
+                heldRow.namedByList = false
+            }
+        }
+    }
     @Published public var listId = UUID().uuidString
     @Published public var initialTheme: Appearance? = nil
     @Published public var onPinAction: (MessageActionInfo) -> () = { _ in }
@@ -186,9 +194,28 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// nothing is drawn from it.
     public final class HeldRow {
         public var id: String?
+        /// Poppin (2026-12-07): the scroll view has named the row itself since the list was
+        /// last sent somewhere (a jump to a message, the opening at the first unread one):
+        /// the viewer moved the list. Only then does the scroll view keep that row in place
+        /// when rows join (`checkForNewerMessages`).
+        public var namedByList = false
     }
 
     public let heldRow = HeldRow()
+
+    /// Poppin (2026-12-07): the scroll view's own word on the row at its bottom edge
+    /// (`MessageListView.heldRowBinding`). It comes when the viewer moves the list, never
+    /// when the list is sent somewhere. From the first word on, pages of newer messages may
+    /// be asked for (`checkForNewerMessages`), and a row near the end that came into sight
+    /// before it asks now: it does not appear a second time.
+    public func listNamedHeldRow(_ id: String?) {
+        heldRow.id = id
+        guard id != nil, !heldRow.namedByList else { return }
+        heldRow.namedByList = true
+        DispatchQueue.main.async { [weak self] in
+            self?.checkForNewerMessagesAtRest()
+        }
+    }
 
     /// Tells whether the message list is being moved: a finger is on it, or it still runs on
     /// after one (`ScrollMotionProbe` finds the scroll view that draws the list). Nil until
@@ -237,6 +264,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         let keeps = (!loadedReachesNewest || loadingNextMessages) && unreadOpening == .none
         guard keepsPlaceWhilePaging != keeps else { return }
         keepsPlaceWhilePaging = keeps
+        heldRow.namedByList = false
         if !keeps {
             heldRow.id = nil
         }
@@ -988,6 +1016,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if channelDataSource.hasLoadedAllNextMessages {
             return
         }
+        // Poppin (2026-12-07): while the scroll view keeps the list's place it holds a row
+        // only after the viewer has moved the list: it then names the row at its edge itself
+        // (`HeldRow.namedByList`). After the list was SENT somewhere (a jump to a message, the
+        // opening at the first unread one) it follows no row, and a page that joined pushed
+        // in under the viewer: 25 messages ahead with no touch, seconds after a pinned
+        // message had been jumped to (2 of 5 looks), and one row past the first unread
+        // message of a chat that had just opened (a large phone). So nothing is asked for
+        // until the viewer's first own move.
+        if keepsPlaceWhilePaging, !heldRow.namedByList {
+            return
+        }
         // Poppin: not while the chat still takes its first position. The rows at the end of
         // the loaded messages are laid out before the list goes to the first unread message,
         // and the anchor of a newer page would pull the list away from it.
@@ -1093,14 +1132,16 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
 
     /// Poppin (2026-12-06): the scroll view keeps `heldRow` in place when rows of a newer page
     /// join, and it names that row itself. At the end of the loaded rows (a hard flick runs
-    /// and bounces there) it names the bottom inset's spacer instead, and on a jump nothing
-    /// yet. The joined page then pushed in under the viewer: the list stood a page ahead,
-    /// where the next page was asked for, and so on (4 pages in 4 seconds with no touch on a
-    /// logged walk, 2026-12-06). Right before such rows are shown, the newest row in sight is
-    /// named when the held one is not beside it: on two logged walks all 5 such joins kept
-    /// their place.
+    /// and bounces there) it names the bottom inset's spacer instead. The joined page then
+    /// pushed in under the viewer: the list stood a page ahead, where the next page was asked
+    /// for, and so on (4 pages in 4 seconds with no touch on a logged walk, 2026-12-06).
+    /// Right before such rows are shown, the newest row in sight is named when the held one
+    /// is not beside it: on two logged walks all 5 such joins kept their place. Only while
+    /// the scroll view follows the viewer (`HeldRow.namedByList`): a row named for a list
+    /// that had been sent somewhere came to rest a page beside its place.
     private func holdRowInSight() {
-        guard keepsPlaceWhilePaging, !goingToNewestPage, let sight = newestRowInSight() else { return }
+        guard keepsPlaceWhilePaging, heldRow.namedByList, !goingToNewestPage,
+              let sight = newestRowInSight() else { return }
         let beside = max(0, sight - 2)...min(messages.count - 1, sight + 2)
         if let id = heldRow.id, beside.contains(where: { messages[$0].messageId == id }) { return }
         heldRow.id = messages[sight].messageId
