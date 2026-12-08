@@ -600,8 +600,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private var standsOnNewestPageUntil: Date?
 
     /// True once: asked by the list for the scroll to the newest message that follows such a
-    /// change of pages (`MessageListView`, where `scrolledId` is followed).
-    public func takeStandOnNewestPage() -> Bool {
+    /// change of pages (`MessageListView`, where `scrolledId` is followed). The list names the
+    /// row it is sent to, and that row is compared here with the messages as they are now: the
+    /// list's own copy of them, where it follows `scrolledId`, is the one from before the change.
+    public func takeStandOnNewestPage(at rowId: String) -> Bool {
+        guard rowId == messages.first?.messageId else { return false }
         defer { standsOnNewestPageUntil = nil }
         guard let until = standsOnNewestPageUntil else { return false }
         return Date() < until

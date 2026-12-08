@@ -442,8 +442,13 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                         }
                         // Poppin: a newest page that has just taken the list's place is stood on, not
                         // moved to (`ChatChannelViewModel.takeStandOnNewestPage`): at once, and once more
-                        // when its rows are laid out.
-                        if scrolledId == messages.first?.messageId, viewModel.takeStandOnNewestPage() {
+                        // when its rows are laid out. The view model says whether this row is the newest
+                        // (2026-12-07): this closure is the one SwiftUI kept from before the change, and
+                        // its `messages` are the rows the newest page has just replaced. Compared with
+                        // them the stand was never taken, and the move below ended up to 38 points
+                        // beside the newest message (seen with some 100 rows loaded under the screen),
+                        // which left it under the field with the arrow still up.
+                        if viewModel.takeStandOnNewestPage(at: scrolledId) {
                             standOnNewest(scrollView, bottomInset: bottomInset)
                             DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                                 standOnNewest(scrollView, bottomInset: bottomInset)
@@ -611,11 +616,12 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         !showScrollToLatestButton && viewModel.loadedReachesNewest
     }
 
-    /// Poppin: the list's rest position, taken without a move.
+    /// Poppin: the list's rest position, taken without a move. The newest row is the view
+    /// model's: where this is called from, `messages` may still be the rows before a change.
     private func standOnNewest(_ scrollView: ScrollViewProxy, bottomInset: CGFloat) {
         if bottomInset > 0 {
             scrollView.scrollTo(messageListBottomInsetId, anchor: .top)
-        } else if let newest = messages.first?.messageId {
+        } else if let newest = viewModel.messages.first?.messageId {
             scrollView.scrollTo(newest, anchor: messageListConfig.scrollingAnchor)
         }
     }
