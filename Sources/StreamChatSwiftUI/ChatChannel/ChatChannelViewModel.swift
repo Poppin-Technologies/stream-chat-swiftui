@@ -304,16 +304,25 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     @Published public var currentDateString: String?
     @Published public var messages = LazyCachedMapCollection<ChatMessage>() {
         didSet {
-            // Poppin: rebuilt before the grouping, which reads which rows are replies.
-            replyThreads = utils.messageListConfig.replyThreadEnabled
-                ? ReplyThreads(messages: Array(messages))
-                : ReplyThreads()
-            if utils.messageListConfig.groupMessages {
-                groupMessages()
-            }
-            setupDateMessages()
+            arrangeMessages()
           self.objectWillChange.send()
         }
+    }
+
+    /// Poppin: what the screen draws beside the messages themselves: the reply threads, the
+    /// runs and the date lines. Worked out on every change of `messages`, and once in `init`,
+    /// where no observer can be counted on (2026-12-08: the engine hands a chat the phone
+    /// holds to its controller at the controller's making, so `messages` is full from this
+    /// view model's making on and the chat's first frame is drawn from it).
+    private func arrangeMessages() {
+        // Rebuilt before the grouping, which reads which rows are replies.
+        replyThreads = utils.messageListConfig.replyThreadEnabled
+            ? ReplyThreads(messages: Array(messages))
+            : ReplyThreads()
+        if utils.messageListConfig.groupMessages {
+            groupMessages()
+        }
+        setupDateMessages()
     }
 
     /// Poppin: the reply threads among the loaded messages (`MessageListConfig.replyThreadEnabled`).
@@ -469,6 +478,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 
         channelName = channel?.name ?? ""
         checkHeaderType()
+        arrangeMessages()
         beginUnreadOpening(opensAtMessage: scrollToMessage != nil)
 
         // Runs at the END of init (an escaping completion can't capture self any earlier). The
