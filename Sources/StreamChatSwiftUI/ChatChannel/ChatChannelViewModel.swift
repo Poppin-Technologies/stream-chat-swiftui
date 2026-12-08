@@ -245,9 +245,28 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// brought none (`checkForNewerMessagesAtRest`).
     private var newerPageRetryPause: TimeInterval = 0
 
-    /// How many rows before the end of the loaded messages the next page is asked for: more
-    /// than a screen holds (about 10 rows), so the page is there when the list next rests.
-    private static let newerMessagesLead = 12
+    /// How many rows before the end of the loaded messages the next page is asked for
+    /// (2026-12-06, load ahead like Telegram, whose phone stores the next 100 messages before
+    /// its list needs them). Rows only join a list that rests (`holdsRowsBack`), so a flick
+    /// runs through what was loaded when it began: asked 80 rows ahead, with each page that
+    /// joins asking for the next while fewer than 80 are ahead, a list that rests has 80 to
+    /// 105 rows under the screen. Until then it was 12 rows ahead, and a hard flick stood at
+    /// the end of the loaded rows every 25 messages until the next page had joined. The page
+    /// stays at 25 rows: on logged walks a page of 100 that joined lost the list's place
+    /// (after a jump on iOS 26.4, and 100 messages ahead on iOS 17.5). On iOS 17 the next
+    /// page is still asked for 12 rows ahead: a page that joined far under the screen pushed
+    /// the list 25 messages ahead there (3 of 9 rounds of hard flicks, 2026-12-07).
+    private static let newerMessagesLead: Int = {
+        if #available(iOS 18, *) {
+            return 80
+        }
+        return 12
+    }()
+
+    /// While the list goes to a message that was jumped to (`scrolledId` is set for the two
+    /// seconds of its scroll and highlight) only a row this near the end asks, as it was
+    /// before the load ahead: a page that joined under that scroll could move where it lands.
+    private static let newerMessagesLeadWhileJumping = 12
 
     /// The list keeps its place while pages of newer messages join under it: all the while
     /// the loaded messages end under the chat's newest one, and until the last page has
@@ -1036,6 +1055,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if loadingNextMessages || (index > Self.newerMessagesLead) || unreadOpening != .none {
             return
         }
+        if scrolledId != nil, index > Self.newerMessagesLeadWhileJumping {
+            return
+        }
         loadingNextMessages = true
         // Poppin: the list keeps its place by the row the scroll view itself says stands at
         // its bottom edge (`heldRow`). Only where the position was not bound until now (a
@@ -1479,6 +1501,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
            UIApplication.shared.applicationState == .active {
             sendReadEventIfNeeded(for: first)
         }
+        // Nothing is asked for here (2026-12-06): the list's position is not bound yet, so a
+        // page asked for now names a row for it (`checkForNewerMessages`), and the scroll view
+        // goes to that row: the chat came to rest 18 messages under its first unread one. The
+        // first row that comes into sight under the viewer's finger asks.
     }
 
     /// A row came into the viewer's sight or left it (`MessageListView`'s `RowVisibility`).
