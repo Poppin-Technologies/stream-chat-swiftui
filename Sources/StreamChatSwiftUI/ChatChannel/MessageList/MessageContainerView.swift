@@ -112,9 +112,48 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     }
   
     public var body: some View {
+        // Poppin (2026-12-08): the row is cut into islands (`StackIsland`; the law "A long static screen
+        // is cut into islands" in the app's rule file). Read inline, the bubble stood in its column, the
+        // column in the row's stack and the stack in this body, and a Debug build keeps each level's
+        // whole tree by value: ONE row took about 515 KB of the main thread's 1 MB, in every open chat.
+        // An island's body runs after its parent's has returned, so the row costs its largest part. A
+        // new part of the row goes into the island it belongs to or gets its own, never inline here.
+        // In a Release build `StackIsland` hands its part back as it is: that build has no stack to save,
+        // so it mounts the views it mounted before the cut (why, and the numbers: StackIsland.swift).
+        //
         // Poppin: the readers view stands between the bubble's row and the row's bottom gap, so
         // the faces belong to the bubble above them and the next row keeps its distance.
         VStack(spacing: 0) {
+            StackIsland { bubbleRow }
+            if let readersPlace = readersPlace {
+                factory.makeMessageReadersView(channel: channel, message: message, place: readersPlace)
+            }
+        }
+        // Poppin (2026-12-04): the list's slide that shows the times moves the viewer's own row
+        // aside (the bubble, what hangs under it and the faces). The row's backdrop stays.
+        .offset(x: timeSlideShift)
+        .padding(.bottom, rowBottomPadding)
+        .padding(.top, isLast ? paddingValue : 0)
+        .background(
+          Group {
+            if message.isPinned {
+              Color.black.opacity(0.3)
+            }
+          }
+        )
+        .padding(.bottom, isMessagePinned ? paddingValue / 2 : 0)
+        .transition(
+            factory.isSentByCurrentUser(message: message) ?
+                messageListConfig.messageDisplayOptions.currentUserMessageTransition :
+                messageListConfig.messageDisplayOptions.otherUserMessageTransition
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("MessageContainerView")
+    }
+
+    /// The row's stack: the chat's own line, or the face, the bubble's column and the room beside it.
+    /// An island of `body`.
+    private var bubbleRow: some View {
         HStack(alignment: .bottom) {
             if message.type == .system || (message.type == .error && message.isBounced == false) {
                 factory.makeSystemMessageView(message: message)
@@ -137,111 +176,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                     }
                 }
 
-                VStack(alignment: message.isRightAligned || factory.isSentByCurrentUser(message: message)  ? .trailing : .leading) {
-                    if isMessagePinned {
-                        MessagePinDetailsView(
-                            message: message,
-                            reactionsShown: topReactionsShown,
-                            channel: channel
-                        )
-                    }
-                  
-                  VStack(alignment: message.isRightAligned || factory.isSentByCurrentUser(message: message) ? .trailing : .leading, spacing: 0) {
-                    messageViewWithOverlays
-                    .onTapGesture(count: 2) {
-                      if messageListConfig.doubleTapOverlayEnabled {
-                        handleGestureForMessage(showsMessageActions: true)
-                      }
-                    }
-                    .onLongPressGesture(minimumDuration: 0.2) {
-                      if !message.isDeleted {
-                        handleGestureForMessage(showsMessageActions: true)
-                      }
-                    }
-                    .offset(x: min(self.offsetX, maximumHorizontalSwipeDisplacement))
-                    .environment(\.photoViewerReply, photoViewerReply)
-                    // Poppin: the swipe-to-reply drag lives in its own modifier, so a touch-move on this
-                    // bubble no longer re-runs the whole row's body (see `ReplySwipeDrag`).
-                    .modifier(ReplySwipeDrag(
-                      minimumDistance: minimumSwipeDistance,
-                      isEnabled: !message.isDeleted && channel.config.repliesEnabled
-                    ) { translation in
-                      if !channel.config.quotesEnabled {
-                        return
-                      }
-
-                      if translation == .zero {
-                        // gesture ended or cancelled
-                        setOffsetX(value: 0)
-                      } else {
-                        dragChanged(to: translation.width)
-                      }
-                    })
-                    .accessibilityElement(children: .contain)
-                    .accessibilityIdentifier("MessageView")
-                  }
-                  // Poppin: with its replies right under it, "N Replies" sits beside the line and
-                  // takes no room (the first reply is placed by `rowBottomPadding`). On the
-                  // bubble's column, not on the bubble: a tap or a swipe on the label is not
-                  // the bubble's.
-                  .modifier(seatedReplyCount)
-
-                    replyCountLine
-
-                    if message.replyCount > 0 && !isInThread {
-                        factory.makeMessageRepliesView(
-                            channel: channel,
-                            message: message,
-                            replyCount: message.replyCount
-                        )
-                        .accessibilityElement(children: .contain)
-                        .accessibility(identifier: "MessageRepliesView")
-                    }
-                  if message.showReplyInChannel, !isInThread, let quotedMessage = threadRootContainingReply {
-                      MessageThreadReplyView(factory: factory, channel: channel, message: message, repliedMessage: quotedMessage)
-                    }
-                    
-                    if bottomReactionsShown {
-                        factory.makeBottomReactionsView(message: message, showsAllInfo: showsAllInfo) {
-                            handleGestureForMessage(
-                                showsMessageActions: false,
-                                showsBottomContainer: false
-                            )
-                        } onLongPress: {
-                            handleGestureForMessage(showsMessageActions: false)
-                        }
-                        .background(
-                            GeometryReader { proxy in
-                                let frame = proxy.frame(in: .local)
-                                let height = frame.height
-                                Color.clear.preference(key: HeightPreferenceKey.self, value: height)
-                            }
-                        )
-                        .onPreferenceChange(HeightPreferenceKey.self) { value in
-                            if value != 0 {
-                                self.offsetYAvatar = -(value ?? 0)
-                            }
-                        }
-                    }
-
-                    // Poppin: only under the conversation's newest message, the way Messages shows
-                    // "Delivered" (a tick row under every run pushed the next date line ~30pt down).
-                    if showsAllInfo && !message.isDeleted && isNewestMessageRow {
-                        if factory.isSentByCurrentUser(message: message) && channel.config.readEventsEnabled {
-                            HStack(spacing: 4) {
-                                factory.makeMessageReadIndicatorView(
-                                    channel: channel,
-                                    message: message
-                                )
-                                // Poppin (2026-12-04): the check sits close under its bubble (Jackie: "keep the
-                                // checkmark closer to the messages"). The stack above gives 8 pt; this takes it
-                                // down to `gapUnderBubble`. On the mark itself, so a row that draws no mark
-                                // keeps its height.
-                                .padding(.top, MessageReadIndicatorView.gapUnderBubble - 8)
-                            }
-                        }
-                    }
-                }
+                StackIsland { bubbleColumn }
                 .overlay(
                   Group {
                     if #available(iOS 13.0, *) {
@@ -273,30 +208,129 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
             topReactionsShown && !isMessagePinned ? messageListConfig.messageDisplayOptions.reactionsTopPadding(message) : 0
         )
         .padding(.horizontal, messageListConfig.messagePaddings.horizontal)
-        if let readersPlace = readersPlace {
-            factory.makeMessageReadersView(channel: channel, message: message, place: readersPlace)
-        }
-        }
-        // Poppin (2026-12-04): the list's slide that shows the times moves the viewer's own row
-        // aside (the bubble, what hangs under it and the faces). The row's backdrop stays.
-        .offset(x: timeSlideShift)
-        .padding(.bottom, rowBottomPadding)
-        .padding(.top, isLast ? paddingValue : 0)
-        .background(
-          Group {
-            if message.isPinned {
-              Color.black.opacity(0.3)
+    }
+
+    /// The bubble's column: the pin line, the bubble with its reply count, and what hangs under it.
+    /// An island of `bubbleRow`; the bubble and what hangs under it are islands of their own.
+    private var bubbleColumn: some View {
+        VStack(alignment: message.isRightAligned || factory.isSentByCurrentUser(message: message)  ? .trailing : .leading) {
+            if isMessagePinned {
+                MessagePinDetailsView(
+                    message: message,
+                    reactionsShown: topReactionsShown,
+                    channel: channel
+                )
             }
+
+            VStack(alignment: message.isRightAligned || factory.isSentByCurrentUser(message: message) ? .trailing : .leading, spacing: 0) {
+                StackIsland { bubble }
+            }
+            // Poppin: with its replies right under it, "N Replies" sits beside the line and
+            // takes no room (the first reply is placed by `rowBottomPadding`). On the
+            // bubble's column, not on the bubble: a tap or a swipe on the label is not
+            // the bubble's.
+            .modifier(seatedReplyCount)
+
+            replyCountLine
+
+            StackIsland { underBubble }
+        }
+    }
+
+    /// The bubble with its touches: double tap, long press, swipe to reply. An island of `bubbleColumn`.
+    private var bubble: some View {
+        messageViewWithOverlays
+        .onTapGesture(count: 2) {
+          if messageListConfig.doubleTapOverlayEnabled {
+            handleGestureForMessage(showsMessageActions: true)
           }
-        )
-        .padding(.bottom, isMessagePinned ? paddingValue / 2 : 0)
-        .transition(
-            factory.isSentByCurrentUser(message: message) ?
-                messageListConfig.messageDisplayOptions.currentUserMessageTransition :
-                messageListConfig.messageDisplayOptions.otherUserMessageTransition
-        )
+        }
+        .onLongPressGesture(minimumDuration: 0.2) {
+          if !message.isDeleted {
+            handleGestureForMessage(showsMessageActions: true)
+          }
+        }
+        .offset(x: min(self.offsetX, maximumHorizontalSwipeDisplacement))
+        .environment(\.photoViewerReply, photoViewerReply)
+        // Poppin: the swipe-to-reply drag lives in its own modifier, so a touch-move on this
+        // bubble no longer re-runs the whole row's body (see `ReplySwipeDrag`).
+        .modifier(ReplySwipeDrag(
+          minimumDistance: minimumSwipeDistance,
+          isEnabled: !message.isDeleted && channel.config.repliesEnabled
+        ) { translation in
+          if !channel.config.quotesEnabled {
+            return
+          }
+
+          if translation == .zero {
+            // gesture ended or cancelled
+            setOffsetX(value: 0)
+          } else {
+            dragChanged(to: translation.width)
+          }
+        })
         .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("MessageContainerView")
+        .accessibilityIdentifier("MessageView")
+    }
+
+    /// What hangs under the bubble: the thread's replies, the reply shown in the chat, the reactions and
+    /// the read mark. An island of `bubbleColumn`: each of them is still a child of the column, with the
+    /// column's spacing, as it was inline.
+    @ViewBuilder
+    private var underBubble: some View {
+        if message.replyCount > 0 && !isInThread {
+            factory.makeMessageRepliesView(
+                channel: channel,
+                message: message,
+                replyCount: message.replyCount
+            )
+            .accessibilityElement(children: .contain)
+            .accessibility(identifier: "MessageRepliesView")
+        }
+        if message.showReplyInChannel, !isInThread, let quotedMessage = threadRootContainingReply {
+            MessageThreadReplyView(factory: factory, channel: channel, message: message, repliedMessage: quotedMessage)
+        }
+
+        if bottomReactionsShown {
+            factory.makeBottomReactionsView(message: message, showsAllInfo: showsAllInfo) {
+                handleGestureForMessage(
+                    showsMessageActions: false,
+                    showsBottomContainer: false
+                )
+            } onLongPress: {
+                handleGestureForMessage(showsMessageActions: false)
+            }
+            .background(
+                GeometryReader { proxy in
+                    let frame = proxy.frame(in: .local)
+                    let height = frame.height
+                    Color.clear.preference(key: HeightPreferenceKey.self, value: height)
+                }
+            )
+            .onPreferenceChange(HeightPreferenceKey.self) { value in
+                if value != 0 {
+                    self.offsetYAvatar = -(value ?? 0)
+                }
+            }
+        }
+
+        // Poppin: only under the conversation's newest message, the way Messages shows
+        // "Delivered" (a tick row under every run pushed the next date line ~30pt down).
+        if showsAllInfo && !message.isDeleted && isNewestMessageRow {
+            if factory.isSentByCurrentUser(message: message) && channel.config.readEventsEnabled {
+                HStack(spacing: 4) {
+                    factory.makeMessageReadIndicatorView(
+                        channel: channel,
+                        message: message
+                    )
+                    // Poppin (2026-12-04): the check sits close under its bubble (Jackie: "keep the
+                    // checkmark closer to the messages"). The stack above gives 8 pt; this takes it
+                    // down to `gapUnderBubble`. On the mark itself, so a row that draws no mark
+                    // keeps its height.
+                    .padding(.top, MessageReadIndicatorView.gapUnderBubble - 8)
+                }
+            }
+        }
     }
 
     // Extracted from `body`'s `.overlay(...)` chain: the compiler couldn't type-check the
