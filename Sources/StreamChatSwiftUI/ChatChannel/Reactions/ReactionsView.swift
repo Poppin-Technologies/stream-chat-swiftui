@@ -25,7 +25,7 @@ struct ReactionsContainer: View {
                 .onTapGesture {
                     onTapGesture()
                 }
-                .onLongPressGesture(minimumDuration: 0.2) {
+                .chatHold {
                     onLongPressGesture()
                 }
             }

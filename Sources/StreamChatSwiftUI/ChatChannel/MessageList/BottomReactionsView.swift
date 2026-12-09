@@ -92,7 +92,7 @@ struct BottomReactionsView: View {
                     .onTapGesture {
                         viewModel.reactionTapped(reaction)
                     }
-                    .onLongPressGesture {
+                    .chatHold {
                         onLongPress()
                     }
                 }

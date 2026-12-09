@@ -245,7 +245,9 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
             handleGestureForMessage(showsMessageActions: true)
           }
         }
-        .onLongPressGesture(minimumDuration: 0.2) {
+        // Poppin (2026-12-09): the list's own hold (`ChatHoldGesture`), not SwiftUI's: that one
+        // rang only when the finger lifted on a pushed screen, which the chat is.
+        .chatHold {
           if !message.isDeleted {
             handleGestureForMessage(showsMessageActions: true)
           }

@@ -875,9 +875,12 @@ extension ViewFactory {
         currentSnapshot: UIImage,
         popInAnimationInProgress: Bool
     ) -> some View {
+        // Poppin (2026-12-09): the page falls back behind a held message as in Apple Messages:
+        // blurred until nothing on it reads, and dimmed (it was a blur of 6 under 10 % black).
+        // `opaque` keeps the screen's edges from fading to clear under that much blur.
         Image(uiImage: currentSnapshot)
-            .overlay(Color.black.opacity(popInAnimationInProgress ? 0 : 0.1))
-            .blur(radius: popInAnimationInProgress ? 0 : 6)
+            .blur(radius: popInAnimationInProgress ? 0 : 20, opaque: true)
+            .overlay(Color.black.opacity(popInAnimationInProgress ? 0 : 0.4))
     }
     
     public func makeQuotedMessageHeaderView(

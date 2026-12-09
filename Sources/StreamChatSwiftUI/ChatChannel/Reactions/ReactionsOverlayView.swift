@@ -14,6 +14,8 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
 
     @State private var popIn = false
     @State private var willPopOut = false
+    /// Poppin (2026-12-09): with Reduce Motion the menu's parts fade in where they stand.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var screenHeight = UIScreen.main.bounds.size.height
     /// Poppin: the ground the app covers while the chat stands in one part of the window
     /// (`chatHoldMenuCover`): the menu keeps clear of it. Zero where the chat is the window.
@@ -36,13 +38,12 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     var onActionExecuted: (MessageActionInfo) -> Void
 
     private var messageActionsCount: Int
+    /// Poppin: the menu's real height, from the one place that knows how the list is drawn
+    /// (`MessageActionsLayout`). The overlay used to reckon it alone, and before that its place
+    /// came from `usualMessageActionsAllowance` only: from the eighth row on the menu was taller
+    /// than that, and an admin's ninth row ended under the screen's edge (2026-11-22).
+    private var messageActionsSize: CGFloat
     private let paddingValue: CGFloat = 16
-    /// Poppin: one row of the menu as it is drawn: `ActionItemView` is 40 pt with 1 pt above
-    /// and below it, and a hairline follows every row. Whether the menu fits is told from
-    /// this, so it has to be the real height (see `messageActionsSize`).
-    private var messageItemSize: CGFloat {
-        42 + 1 / UIScreen.main.scale
-    }
     /// Poppin: the held message never starts above this line: the reactions stand over it.
     private let minOrigin: CGFloat = 100
     /// Poppin: a message that gives way to its menu keeps at least this much height.
@@ -69,12 +70,14 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
         self.messageDisplayInfo = messageDisplayInfo
         self.onBackgroundTap = onBackgroundTap
         self.onActionExecuted = onActionExecuted
-        messageActionsCount = factory.supportedMessageActions(
+        let messageActions = factory.supportedMessageActions(
             for: messageDisplayInfo.message,
             channel: channel,
             onFinish: { _ in /* No handling needed. */ },
             onError: { _ in /* No handling needed. */ }
-        ).count
+        )
+        messageActionsCount = messageActions.count
+        messageActionsSize = MessageActionsLayout.height(of: messageActions)
     }
 
     public var body: some View {
@@ -103,6 +106,8 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                 }
             }
             .transition(.opacity)
+            // Poppin (2026-12-09): the page's blur and dim come and go with the menu.
+            .animation(willPopOut ? popOutAnimation : .easeOut(duration: 0.22), value: popIn)
             .onTapGesture {
                 dismissReactionsOverlay() { /* No additional handling. */ }
             }
@@ -161,8 +166,8 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                             )
                         }
                     }
-                    .scaleEffect(popIn || willPopOut ? 1 : 0.95)
-                    .animation(willPopOut ? easeInOutAnimation : popInAnimation, value: popIn)
+                    .scaleEffect(popIn || willPopOut || reduceMotion ? 1 : 0.95)
+                    .animation(willPopOut ? popOutAnimation : popInAnimation, value: popIn)
                     .offset(
                         x: messageOriginX(proxy: reader)
                     )
@@ -177,12 +182,14 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                                     }
                                 }
                             )
-                            .scaleEffect(popIn ? 1 : 0)
-                            .opacity(willPopOut ? 0 : 1)
-                            .animation(willPopOut ? easeInOutAnimation : popInAnimation, value: popIn)
+                            // Poppin (2026-12-09): the reactions grow out of the bubble and fade in. They
+                            // came from scale 0: nothing appears from nothing.
+                            .scaleEffect(popIn ? 1 : partStartScale)
+                            .opacity(popIn ? 1 : 0)
+                            .animation(willPopOut ? popOutAnimation : popInAnimation, value: popIn)
                             .offset(
                               x: messageDisplayInfo.message.isRightAligned ? max(messageOriginX(proxy: reader), 110) : min( messageOriginX(proxy: reader), 20),
-                                y: popIn ? -24 : -messageContainerHeight / 2
+                                y: -24
                             )
                             .accessibilityElement(children: .contain)
                             : nil
@@ -205,14 +212,16 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                             }
                         )
                         .frame(width: messageActionsWidth)
-                        .offset(
-                            x: messageActionsOffsetX(reader: reader),
-                            y: popIn ? 0 : -messageActionsSize / 2
+                        // Poppin (2026-12-09): the list unfolds from the corner it shares with its bubble
+                        // and fades in (it came from scale 0, half its height up).
+                        .scaleEffect(
+                            popIn ? 1 : partStartScale,
+                            anchor: messageDisplayInfo.message.isRightAligned ? .topTrailing : .topLeading
                         )
+                        .opacity(popIn ? 1 : 0)
+                        .offset(x: messageActionsOriginX(proxy: reader))
                         .padding(.top, paddingValue)
-                        .opacity(willPopOut ? 0 : 1)
-                        .scaleEffect(popIn ? 1 : (willPopOut ? 0.4 : 0))
-                        .animation(willPopOut ? easeInOutAnimation : popInAnimation, value: popIn)
+                        .animation(willPopOut ? popOutAnimation : popInAnimation, value: popIn)
                     } else if messageDisplayInfo.showsBottomContainer {
                         factory.makeReactionsUsersView(
                             message: viewModel.message,
@@ -224,9 +233,9 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                         )
                         .padding(.top, messageDisplayInfo.message.isSentByCurrentUser ? paddingValue : 2 * paddingValue)
                         .padding(.trailing, paddingValue)
-                        .scaleEffect(popIn ? 1 : 0)
-                        .opacity(willPopOut ? 0 : 1)
-                        .animation(willPopOut ? easeInOutAnimation : popInAnimation, value: popIn)
+                        .scaleEffect(popIn ? 1 : partStartScale, anchor: .top)
+                        .opacity(popIn ? 1 : 0)
+                        .animation(willPopOut ? popOutAnimation : popInAnimation, value: popIn)
                     }
                 }
                 .offset(y: !popIn ? (messageDisplayInfo.frame.origin.y - spacing) : originY)
@@ -262,26 +271,17 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     }
 
     private func dismissReactionsOverlay(completion: @escaping () -> Void) {
-        withAnimation {
+        // Poppin (2026-12-09): the way out is shorter than the way in.
+        withAnimation(popOutAnimation) {
             willPopOut = true
             popIn = false
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
             onBackgroundTap()
             completion()
         }
     }
 
-    private func messageActionsOffsetX(reader: GeometryProxy) -> CGFloat {
-        let originX = messageActionsOriginX(availableWidth: (reader.size.width - cover.trailing))
-        if popIn {
-            return originX
-        } else if willPopOut {
-            return messageOriginX(proxy: reader)
-        } else {
-          return messageDisplayInfo.message.isRightAligned ? messageActionsWidth : 0
-        }
-    }
         
     private func messageOriginX(proxy: GeometryProxy) -> CGFloat {
         // Poppin (2026-11-30): a file's first page keeps the outer edge of the bubble it grew
@@ -362,12 +362,19 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
         }
     }
 
-    private var easeInOutAnimation: Animation {
-      .slickEaseOut
+    /// Poppin (2026-12-09): the way out, shorter than the way in (it was `slickEaseOut`).
+    private var popOutAnimation: Animation {
+        .easeOut(duration: 0.18)
+    }
+
+    /// Poppin (2026-12-09): how small the reactions and the list start. Never from nothing;
+    /// with Reduce Motion they do not grow at all, they fade in.
+    private var partStartScale: CGFloat {
+        reduceMotion ? 1 : 0.6
     }
   
     private var popInAnimation: Animation {
-        .spring(response: 0.2, dampingFraction: 0.7, blendDuration: 0.2)
+        .spring(response: 0.26, dampingFraction: 0.8)
     }
 
     private var userReactionsHeight: CGFloat {
@@ -405,13 +412,6 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
         return spacing > 0 ? spacing : 0
     }
 
-    /// Poppin: the menu's real height. Its place used to come from `usualMessageActionsAllowance`
-    /// alone: from the eighth row on the menu was taller than that, and an admin's ninth row
-    /// ended under the screen's edge (2026-11-22).
-    private var messageActionsSize: CGFloat {
-        messageItemSize * CGFloat(messageActionsCount)
-    }
-
     /// Poppin: what the menu's usual place allows for it: 40 pt a row, a third of the screen at
     /// most. It is kept as it always was, so a menu that fits stands where it always stood; a
     /// longer one ends on `lowestMenuBottom`.
@@ -446,12 +446,16 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
         availableWidth - 2 * paddingValue
     }
 
-    private func messageActionsOriginX(availableWidth: CGFloat) -> CGFloat {
-        if messageDisplayInfo.message.isRightAligned {
-            return availableWidth - messageActionsWidth - paddingValue / 2
-        } else {
-            return CGSize.messageAvatarSize.width + paddingValue
-        }
+    /// Poppin (2026-12-09): the list stands under its bubble on the bubble's own side, its outer
+    /// edge the bubble's, as in Apple Messages, and it never leaves the screen. It used to be as
+    /// wide as a bubble may be and to keep one place whatever was held.
+    private func messageActionsOriginX(proxy: GeometryProxy) -> CGFloat {
+        let bubbleX = messageOriginX(proxy: proxy)
+        let wanted = messageDisplayInfo.message.isRightAligned
+            ? bubbleX + heldFrame.width - messageActionsWidth
+            : bubbleX
+        let last = proxy.size.width - cover.trailing - messageActionsWidth - paddingValue / 2
+        return max(min(wanted, last), paddingValue / 2)
     }
 
     private func userReactionsOriginX(availableWidth: CGFloat) -> CGFloat {
@@ -463,12 +467,7 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     }
 
     private var messageActionsWidth: CGFloat {
-        var width = messageDisplayInfo.contentWidth + 2 * paddingValue
-        if messageDisplayInfo.message.isRightAligned {
-            width -= 2 * paddingValue
-        }
-
-        return width
+        MessageActionsLayout.width
     }
 }
 

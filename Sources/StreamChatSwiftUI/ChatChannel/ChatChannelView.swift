@@ -60,6 +60,13 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                 // about 345 KB with its closures, of the main thread's 1 MB. A Release build mounts
                 // the views it mounted before. A new part of the screen goes in as an island.
                 StackIsland { factory.makeChannelHeader(channel: channel, viewmodel: viewModel) }
+                  // Poppin (2026-12-09): the header steps back while a message's menu is up, so the
+                  // whole page lies blurred behind the held message, as in Apple Messages (the
+                  // menu's backdrop is a picture of the whole window, this header in it). It used
+                  // to stay sharp over the blur, and its back button took taps under the menu.
+                  .opacity(viewModel.reactionsShown ? 0 : 1)
+                  .allowsHitTesting(!viewModel.reactionsShown)
+                  .animation(.easeOut(duration: 0.2), value: viewModel.reactionsShown)
                   .zIndex(99)
                 StackIsland { conversationColumn(for: channel) }
             } else if let failure = viewModel.channelLoadFailure {
