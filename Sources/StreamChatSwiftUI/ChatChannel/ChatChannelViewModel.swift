@@ -294,6 +294,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     @Published public var channelLoadFailure: ChannelLoadFailure?
     /// Source-compat spelling of `channelLoadFailure != nil`.
     public var channelLoadFailed: Bool { channelLoadFailure != nil }
+    /// Poppin (2026-12-08): the chat is known, the phone holds no loaded messages of it
+    /// (none, or only stray ones: `ChatChannelController.holdsLoadedLines`) and the chat's
+    /// first load has not answered. The list's place then shows the loading view, never an
+    /// empty room or one stray message alone (`ChatChannelView.conversationArea`).
+    @Published public private(set) var awaitsFirstMessages = false
     /// Set once the app's handler owned a failure, so a second completion for the same failed
     /// load (a refresh racing the pop) cannot re-toast or re-pop. Reset by Retry.
     private var loadFailureHandled = false
@@ -323,6 +328,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             groupMessages()
         }
         setupDateMessages()
+        if awaitsFirstMessages, channelController.holdsLoadedLines {
+            awaitsFirstMessages = false
+        }
     }
 
     /// Poppin: the reply threads among the loaded messages (`MessageListConfig.replyThreadEnabled`).
@@ -506,8 +514,14 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         // Placeholder controllers (empty channel id) can never load - the app's embed views mint
         // them purely to satisfy the environment. Skip the guaranteed-400 round trip.
         guard !channelController.cid.id.isEmpty else { return }
+        // Only the chat's first load: a later one (a retry that answered, a reload) never
+        // puts the loading view back over the chat.
+        awaitsFirstMessages = !firstLoadAnswered && !channelController.holdsLoadedLines
         channelController.synchronize { [weak self] error in
             guard let self else { return }
+            // The first load has answered: the wait is over whatever it brought. The engine
+            // has told the load's messages before it answers here.
+            self.awaitsFirstMessages = false
             // Poppin: the chat's first page has answered. A chat that still looks for its first
             // unread message has it now, or opens as a read chat does (`placeUnreadOpening`).
             self.firstLoadAnswered = true

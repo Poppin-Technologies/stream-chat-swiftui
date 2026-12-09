@@ -245,7 +245,15 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
 
     @ViewBuilder
     private func conversationArea(for channel: ChatChannel) -> some View {
-        if !viewModel.messages.isEmpty {
+        if viewModel.awaitsFirstMessages {
+            // Poppin (2026-12-08): the chat is known and its first messages are on their way.
+            // The loading view stands in the list's own place: the header and the composer
+            // are up from the first frame, and only the list's content changes when the
+            // messages come. Before, this was an empty room, or one stray message alone (the
+            // one a push or the socket had brought) until the chat's page came.
+            factory.makeChannelLoadingView()
+                .environment(\.channelLoadingStandsInList, true)
+        } else if !viewModel.messages.isEmpty {
             MessageListView(
                 factory: factory,
                 channel: channel,
