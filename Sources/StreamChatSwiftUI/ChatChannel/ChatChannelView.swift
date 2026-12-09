@@ -53,97 +53,15 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
     public var body: some View {
         ZStack(alignment: .top) {
             if let channel = viewModel.channel {
-                factory.makeChannelHeader(channel: channel, viewmodel: viewModel)
+                // Poppin (2026-12-08): the header and the chat under it are each read in a body of
+                // their own in a Debug build (`StackIsland`, Utils), and so are the conversation and
+                // the composer inside `conversationColumn`. Read inline, this body kept the whole
+                // screen by value and copied it once per modifier below: 157 KB in this one frame,
+                // about 345 KB with its closures, of the main thread's 1 MB. A Release build mounts
+                // the views it mounted before. A new part of the screen goes in as an island.
+                StackIsland { factory.makeChannelHeader(channel: channel, viewmodel: viewModel) }
                   .zIndex(99)
-                VStack(spacing: 0) {
-                    factory.makeChannelTopBar(channel: channel)
-                        .background(GeometryReader { bar in
-                            Color.clear.preference(key: ChannelTopBarHeightKey.self, value: bar.size.height)
-                        })
-                        .onPreferenceChange(ChannelTopBarHeightKey.self) { topBarHeight = $0 }
-                    // Poppin: with composerOverlaysList the composer is a bottom safe-area inset
-                    // of the conversation, not a sibling below it — the list extends under the
-                    // bar (which frosts the bubbles sliding beneath it, like Messages) and
-                    // MessageListView reserves the bar's live height (keyboard, quoted header,
-                    // attachment tray) at its visual bottom.
-                    if overlaysComposer {
-                        if #available(iOS 15.0, *) {
-                            conversationArea(for: channel)
-                                .safeAreaInset(edge: .bottom, spacing: 0) {
-                                    composerView
-                                }
-                        } else {
-                            conversationArea(for: channel)
-                        }
-                    } else {
-                        conversationArea(for: channel)
-                    }
-
-                    Text("")
-                        .navigationBarTitleDisplayMode(.inline)
-                        .frame(width: 0, height: 0)
-                        .fixedSize()
-                        .navigationBarBackButtonHidden(viewModel.reactionsShown)
-                        .if(viewModel.reactionsShown, transform: { view in
-                            view.navigationBarHidden(true)
-                        })
-                        .if(viewModel.reactionsShown, transform: { view in
-                            view.navigationBarHidden(true)
-                        })
-                        .if(!viewModel.reactionsShown, transform: { view in
-                            view.navigationBarHidden(false)
-                        })
-                        .if(viewModel.channelHeaderType == .messageThread) { view in
-                            view.modifier(factory.makeMessageThreadHeaderViewModifier())
-                        }
-                        .animation(nil)
-
-                    if !overlaysComposer {
-                        composerView
-                            .padding(.top, -4)
-                    }
-
-                    NavigationLink(
-                        isActive: $viewModel.threadMessageShown
-                    ) {
-                        if let message = viewModel.threadMessage {
-                            let threadDestination = factory.makeMessageThreadDestination()
-                            threadDestination(channel, message)
-                        } else {
-                            EmptyView()
-                        }
-                    } label: {
-                        EmptyView()
-                    }
-                }
-                .accentColor(colors.tintColor)
-                .overlay(
-                    viewModel.reactionsShown ?
-                        factory.makeReactionsOverlayView(
-                            channel: channel,
-                            currentSnapshot: viewModel.currentSnapshot!,
-                            messageDisplayInfo: messageDisplayInfo!,
-                            onBackgroundTap: {
-                                viewModel.reactionsShown = false
-                                if messageDisplayInfo?.keyboardWasShown == true {
-                                    becomeFirstResponder()
-                                }
-                                messageDisplayInfo = nil
-                            }, onActionExecuted: { actionInfo in
-                                viewModel.messageActionExecuted(actionInfo)
-                                messageDisplayInfo = nil
-                            }
-                        )
-                        .transition(.identity)
-                        .edgesIgnoringSafeArea(.all)
-                        : nil
-                )
-                .background(
-                    factory.makeMessageListBackground(
-                        colors: colors,
-                        isInThread: false
-                    )
-                )
+                StackIsland { conversationColumn(for: channel) }
             } else if let failure = viewModel.channelLoadFailure {
                 // Copy per failure (offline / busy / cooldown / generic); Retry for every case.
                 VStack(spacing: 12) {
@@ -224,6 +142,100 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
     }
 
     // MARK: - Poppin: conversation + composer pieces
+
+    /// Poppin (2026-12-08): the chat under its header: the top bar, the conversation, the
+    /// composer and what the screen lays over them. `body` mounts it as an island.
+    private func conversationColumn(for channel: ChatChannel) -> some View {
+        VStack(spacing: 0) {
+            factory.makeChannelTopBar(channel: channel)
+                .background(GeometryReader { bar in
+                    Color.clear.preference(key: ChannelTopBarHeightKey.self, value: bar.size.height)
+                })
+                .onPreferenceChange(ChannelTopBarHeightKey.self) { topBarHeight = $0 }
+            // Poppin: with composerOverlaysList the composer is a bottom safe-area inset
+            // of the conversation, not a sibling below it — the list extends under the
+            // bar (which frosts the bubbles sliding beneath it, like Messages) and
+            // MessageListView reserves the bar's live height (keyboard, quoted header,
+            // attachment tray) at its visual bottom.
+            if overlaysComposer {
+                if #available(iOS 15.0, *) {
+                    StackIsland { conversationArea(for: channel) }
+                        .safeAreaInset(edge: .bottom, spacing: 0) {
+                            StackIsland { composerView }
+                        }
+                } else {
+                    StackIsland { conversationArea(for: channel) }
+                }
+            } else {
+                StackIsland { conversationArea(for: channel) }
+            }
+
+            Text("")
+                .navigationBarTitleDisplayMode(.inline)
+                .frame(width: 0, height: 0)
+                .fixedSize()
+                .navigationBarBackButtonHidden(viewModel.reactionsShown)
+                .if(viewModel.reactionsShown, transform: { view in
+                    view.navigationBarHidden(true)
+                })
+                .if(viewModel.reactionsShown, transform: { view in
+                    view.navigationBarHidden(true)
+                })
+                .if(!viewModel.reactionsShown, transform: { view in
+                    view.navigationBarHidden(false)
+                })
+                .if(viewModel.channelHeaderType == .messageThread) { view in
+                    view.modifier(factory.makeMessageThreadHeaderViewModifier())
+                }
+                .animation(nil)
+
+            if !overlaysComposer {
+                StackIsland { composerView }
+                    .padding(.top, -4)
+            }
+
+            NavigationLink(
+                isActive: $viewModel.threadMessageShown
+            ) {
+                if let message = viewModel.threadMessage {
+                    let threadDestination = factory.makeMessageThreadDestination()
+                    threadDestination(channel, message)
+                } else {
+                    EmptyView()
+                }
+            } label: {
+                EmptyView()
+            }
+        }
+        .accentColor(colors.tintColor)
+        .overlay(
+            viewModel.reactionsShown ?
+                factory.makeReactionsOverlayView(
+                    channel: channel,
+                    currentSnapshot: viewModel.currentSnapshot!,
+                    messageDisplayInfo: messageDisplayInfo!,
+                    onBackgroundTap: {
+                        viewModel.reactionsShown = false
+                        if messageDisplayInfo?.keyboardWasShown == true {
+                            becomeFirstResponder()
+                        }
+                        messageDisplayInfo = nil
+                    }, onActionExecuted: { actionInfo in
+                        viewModel.messageActionExecuted(actionInfo)
+                        messageDisplayInfo = nil
+                    }
+                )
+                .transition(.identity)
+                .edgesIgnoringSafeArea(.all)
+                : nil
+        )
+        .background(
+            factory.makeMessageListBackground(
+                colors: colors,
+                isInThread: false
+            )
+        )
+    }
 
     /// Poppin (2026-12-06): the part of the list's top that lies under the floating header.
     /// A top bar that shows (a pinned message, the search field's seat) stands over the list
