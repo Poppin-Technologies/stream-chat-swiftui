@@ -101,80 +101,12 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
           // Poppin (2026-11-21): what this send does with its photos, in words (View Once).
           MediaChoiceLine(viewModel: viewModel)
 
-          HStack(alignment: .bottom) {
-            factory.makeLeadingComposerView(
-              state: $viewModel.pickerTypeState,
-              channelConfig: channelConfig
-            )
-            .padding(.trailing, -3)
-            
-            factory.makeComposerInputView(
-              text: $viewModel.text,
-              selectedRangeLocation: $viewModel.selectedRangeLocation,
-              command: $viewModel.composerCommand,
-              addedAssets: viewModel.addedAssets,
-              addedFileURLs: viewModel.addedFileURLs,
-              addedCustomAttachments: viewModel.addedCustomAttachments,
-              quotedMessage: $quotedMessage,
-              maxMessageLength: channelConfig?.maxMessageLength,
-              cooldownDuration: viewModel.cooldownDuration,
-              onCustomAttachmentTap: viewModel.customAttachmentTapped(_:),
-              shouldScroll: viewModel.inputComposerShouldScroll,
-              removeAttachmentWithId: viewModel.removeAttachment(with:)
-            )
-            .alert(isPresented: $viewModel.attachmentSizeExceeded) {
-              Alert(
-                title: Text(L10n.Attachment.MaxSize.title),
-                message: Text(L10n.Attachment.MaxSize.message),
-                dismissButton: .cancel(Text(L10n.Alert.Actions.ok))
-              )
-            }
-            .opacity(viewModel.dragStarted ? 0 : 1.0)
-            .animation(.easeInOut, value: viewModel.dragStarted)
-            // Poppin: send/mic renders inside the input pill's trailing edge
-            // (the input reserves room via composerConfig.inputPaddingsConfig.trailing).
-            .overlay(
-              factory.makeTrailingComposerView(
-                enabled: viewModel.sendButtonEnabled,
-                cooldownDuration: viewModel.cooldownDuration
-              ) {
-                sendFromComposer()
-              }
-              .environmentObject(viewModel)
-              .alert(isPresented: $viewModel.errorShown) {
-                Alert.defaultErrorAlert
-              }
-              .padding(.trailing, 5),
-              alignment: .bottomTrailing
-            )
-          }
-          .padding(.top, composerHeight > 60 ? 6 : 3)
-          .padding(.horizontal, 8)
-          // Poppin: the row's own views learn whether this draft is a reply or an edit of a sent
-          // message (composerHasContext): the app offers Send Later on a plain new message only.
-          .environment(\.composerHasContext, quotedMessage != nil || editedMessage != nil)
-          // Poppin: the app can move the field row's right edge in (composerRowTrailingInset).
-          .modifier(ComposerRowTrailingInsetModifier())
-          // Poppin: 6, was 12. The app's bar modifier now brings 12 under the field (Messages'
-          // 8pt above the home-bar area), so 6 keeps the keyboard-up gap where it was.
-          .padding(.bottom, keyboardShown ? 6 : 0)
-          .opacity(viewModel.recordingState.showsComposer ? 1 : 0)
-          .overlay(
-            ZStack {
-              if viewModel.dragStarted || viewModel.recordingState == .locked || viewModel.recordingState == .stopped {
-                factory.makeComposerRecordingLockedView(viewModel: viewModel, namespace: name)
-                  .frame(height: viewModel.recordingState == .locked ? recordingViewHeight : 60)
-                  .animation(.spring(response: 0.3, dampingFraction: 1.2), value: viewModel.recordingState)
-                  .transition(.opacity.animation(.easeInOut(duration: 0.5)))
-              } else if viewModel.recordingState == .showingTip {
-                factory.makeComposerRecordingTipView()
-                  .offset(y: -composerHeight + 12)
-              } else {
-                EmptyView()
-              }
-            }
-          )
-          .frame(height: viewModel.recordingState.showsComposer ? nil : recordingViewHeight)
+          // Poppin (2026-12-08): the field's row and the attachment picker are each read in a body
+          // of their own in a Debug build (`StackIsland`, Utils), and so is the field inside its
+          // row. Read inline, this body kept them all by value: closures of 87, 81 and 19 KB over
+          // its own 19 KB of the main thread's 1 MB when a chat opens. A Release build mounts the
+          // views it mounted before. A new part of the composer goes in as an island.
+          StackIsland { fieldRow }
           if viewModel.sendInChannelShown {
             factory.makeSendInChannelView(
               showReplyInChannel: $viewModel.showReplyInChannel,
@@ -182,23 +114,7 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
             )
           }
           
-          factory.makeAttachmentPickerView(
-            attachmentPickerState: $viewModel.pickerState,
-            filePickerShown: $viewModel.filePickerShown,
-            cameraPickerShown: $viewModel.cameraPickerShown,
-            addedFileURLs: $viewModel.addedFileURLs,
-            onPickerStateChange: viewModel.change(pickerState:),
-            photoLibraryAssets: viewModel.imageAssets,
-            onAssetTap: viewModel.imageTapped(_:),
-            onCustomAttachmentTap: viewModel.customAttachmentTapped(_:),
-            isAssetSelected: viewModel.isImageSelected(with:),
-            addedCustomAttachments: viewModel.addedCustomAttachments,
-            cameraImageAdded: viewModel.cameraImageAdded(_:),
-            askForAssetsAccessPermissions: viewModel.askForPhotosPermission,
-            isDisplayed: viewModel.overlayShown,
-            height: viewModel.overlayShown ? popupSize : 0,
-            popupHeight: popupSize
-          )
+          StackIsland { attachmentPicker }
         }
       }
       .environmentObject(viewModel)
@@ -306,6 +222,111 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
         }
       }
     }
+  }
+
+  /// Poppin (2026-12-08): the field's row: the + on its left, the field, and what a voice
+  /// recording lays over the row. `body` mounts it as an island.
+  private var fieldRow: some View {
+    HStack(alignment: .bottom) {
+      factory.makeLeadingComposerView(
+        state: $viewModel.pickerTypeState,
+        channelConfig: channelConfig
+      )
+      .padding(.trailing, -3)
+            
+      StackIsland { inputField }
+    }
+    .padding(.top, composerHeight > 60 ? 6 : 3)
+    .padding(.horizontal, 8)
+    // Poppin: the row's own views learn whether this draft is a reply or an edit of a sent
+    // message (composerHasContext): the app offers Send Later on a plain new message only.
+    .environment(\.composerHasContext, quotedMessage != nil || editedMessage != nil)
+    // Poppin: the app can move the field row's right edge in (composerRowTrailingInset).
+    .modifier(ComposerRowTrailingInsetModifier())
+    // Poppin: 6, was 12. The app's bar modifier now brings 12 under the field (Messages'
+    // 8pt above the home-bar area), so 6 keeps the keyboard-up gap where it was.
+    .padding(.bottom, keyboardShown ? 6 : 0)
+    .opacity(viewModel.recordingState.showsComposer ? 1 : 0)
+    .overlay(
+      ZStack {
+        if viewModel.dragStarted || viewModel.recordingState == .locked || viewModel.recordingState == .stopped {
+          factory.makeComposerRecordingLockedView(viewModel: viewModel, namespace: name)
+            .frame(height: viewModel.recordingState == .locked ? recordingViewHeight : 60)
+            .animation(.spring(response: 0.3, dampingFraction: 1.2), value: viewModel.recordingState)
+            .transition(.opacity.animation(.easeInOut(duration: 0.5)))
+        } else if viewModel.recordingState == .showingTip {
+          factory.makeComposerRecordingTipView()
+            .offset(y: -composerHeight + 12)
+        } else {
+          EmptyView()
+        }
+      }
+    )
+    .frame(height: viewModel.recordingState.showsComposer ? nil : recordingViewHeight)
+  }
+
+  /// Poppin (2026-12-08): the field itself, with send or mic inside its right edge.
+  private var inputField: some View {
+    factory.makeComposerInputView(
+      text: $viewModel.text,
+      selectedRangeLocation: $viewModel.selectedRangeLocation,
+      command: $viewModel.composerCommand,
+      addedAssets: viewModel.addedAssets,
+      addedFileURLs: viewModel.addedFileURLs,
+      addedCustomAttachments: viewModel.addedCustomAttachments,
+      quotedMessage: $quotedMessage,
+      maxMessageLength: channelConfig?.maxMessageLength,
+      cooldownDuration: viewModel.cooldownDuration,
+      onCustomAttachmentTap: viewModel.customAttachmentTapped(_:),
+      shouldScroll: viewModel.inputComposerShouldScroll,
+      removeAttachmentWithId: viewModel.removeAttachment(with:)
+    )
+    .alert(isPresented: $viewModel.attachmentSizeExceeded) {
+      Alert(
+        title: Text(L10n.Attachment.MaxSize.title),
+        message: Text(L10n.Attachment.MaxSize.message),
+        dismissButton: .cancel(Text(L10n.Alert.Actions.ok))
+      )
+    }
+    .opacity(viewModel.dragStarted ? 0 : 1.0)
+    .animation(.easeInOut, value: viewModel.dragStarted)
+    // Poppin: send/mic renders inside the input pill's trailing edge
+    // (the input reserves room via composerConfig.inputPaddingsConfig.trailing).
+    .overlay(
+      factory.makeTrailingComposerView(
+        enabled: viewModel.sendButtonEnabled,
+        cooldownDuration: viewModel.cooldownDuration
+      ) {
+        sendFromComposer()
+      }
+      .environmentObject(viewModel)
+      .alert(isPresented: $viewModel.errorShown) {
+        Alert.defaultErrorAlert
+      }
+      .padding(.trailing, 5),
+      alignment: .bottomTrailing
+    )
+  }
+
+  /// Poppin (2026-12-08): the attachment picker under the field's row.
+  private var attachmentPicker: some View {
+    factory.makeAttachmentPickerView(
+      attachmentPickerState: $viewModel.pickerState,
+      filePickerShown: $viewModel.filePickerShown,
+      cameraPickerShown: $viewModel.cameraPickerShown,
+      addedFileURLs: $viewModel.addedFileURLs,
+      onPickerStateChange: viewModel.change(pickerState:),
+      photoLibraryAssets: viewModel.imageAssets,
+      onAssetTap: viewModel.imageTapped(_:),
+      onCustomAttachmentTap: viewModel.customAttachmentTapped(_:),
+      isAssetSelected: viewModel.isImageSelected(with:),
+      addedCustomAttachments: viewModel.addedCustomAttachments,
+      cameraImageAdded: viewModel.cameraImageAdded(_:),
+      askForAssetsAccessPermissions: viewModel.askForPhotosPermission,
+      isDisplayed: viewModel.overlayShown,
+      height: viewModel.overlayShown ? popupSize : 0,
+      popupHeight: popupSize
+    )
   }
 }
 
