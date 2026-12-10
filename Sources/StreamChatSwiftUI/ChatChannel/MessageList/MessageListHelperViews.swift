@@ -146,6 +146,24 @@ public struct MessageReadIndicatorView: View {
     }
 }
 
+/// Poppin (2026-12-09): the word under the bubble of a message whose words were changed after it
+/// was sent, in the chat's colour (Jackie's picture of Messages: "Delivered · Edited", the word in
+/// blue). `MessageContainerView` places it, beside the read mark where there is one. It opens
+/// nothing: the history of an edit was not asked for.
+public struct MessageEditedMark: View {
+    @Injected(\.fonts) private var fonts
+    @Injected(\.colors) private var colors
+
+    public init() { /* Public init. */ }
+
+    public var body: some View {
+        Text(L10n.Message.Cell.edited)
+            .font(fonts.footnoteBold)
+            .foregroundColor(colors.tintColor)
+            .accessibilityIdentifier("MessageEditedMark")
+    }
+}
+
 /// Message spacer view, used for adding space depending on who sent the message..
 struct MessageSpacer: View {
     var spacerWidth: CGFloat?

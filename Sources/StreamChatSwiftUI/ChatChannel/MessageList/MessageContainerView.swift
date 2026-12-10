@@ -318,9 +318,14 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
 
         // Poppin: only under the conversation's newest message, the way Messages shows
         // "Delivered" (a tick row under every run pushed the next date line ~30pt down).
-        if showsAllInfo && !message.isDeleted && isNewestMessageRow {
-            if factory.isSentByCurrentUser(message: message) && channel.config.readEventsEnabled {
-                HStack(spacing: 4) {
+        //
+        // Poppin (2026-12-09): an edited message says "Edited" under its bubble, whoever sent it and
+        // wherever it stands in the chat (Jackie's picture of Messages: "Delivered · Edited", the
+        // word in the chat's colour). Under the viewer's newest message it stands in the read mark's
+        // row, after the mark.
+        if showsReadMark || showsEditedMark {
+            HStack(spacing: 4) {
+                if showsReadMark {
                     factory.makeMessageReadIndicatorView(
                         channel: channel,
                         message: message
@@ -331,8 +336,24 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                     // keeps its height.
                     .padding(.top, MessageReadIndicatorView.gapUnderBubble - 8)
                 }
+                if showsEditedMark {
+                    MessageEditedMark()
+                        .padding(.top, MessageReadIndicatorView.gapUnderBubble - 8)
+                }
             }
         }
+    }
+
+    /// The read mark stands only under the conversation's newest message, when it is the viewer's.
+    private var showsReadMark: Bool {
+        showsAllInfo && !message.isDeleted && isNewestMessageRow
+            && factory.isSentByCurrentUser(message: message) && channel.config.readEventsEnabled
+    }
+
+    /// Poppin (2026-12-09): the row says "Edited" when its message's words were changed after it
+    /// was sent (`textUpdatedAt`, the server's `editedAt`). A message that is gone says nothing.
+    private var showsEditedMark: Bool {
+        messageListConfig.isMessageEditedLabelEnabled && message.textUpdatedAt != nil && !message.isDeleted
     }
 
     // Extracted from `body`'s `.overlay(...)` chain: the compiler couldn't type-check the
