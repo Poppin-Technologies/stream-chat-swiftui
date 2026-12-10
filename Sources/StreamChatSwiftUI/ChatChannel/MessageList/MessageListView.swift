@@ -726,8 +726,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         for message: ChatMessage,
         channel: ChatChannel
     ) -> Bool {
+        // Poppin: the line an unsent message leaves is nobody's bubble. It names its sender
+        // itself, so no name stands over it and no room is kept for one.
         guard channel.memberCount > 2
             && !message.isSentByCurrentUser
+            && !message.isUnsent
             && (lastInGroupHeaderSize > 0) else {
             return false
         }
