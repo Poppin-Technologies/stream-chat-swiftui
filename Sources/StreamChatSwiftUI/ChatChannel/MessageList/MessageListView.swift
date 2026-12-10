@@ -19,7 +19,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         utils.messageListConfig.composerOverlaysList
     }
     /// Poppin: how far the reserved room under the newest row stops short of the bar (see `body`).
-    private let composerEdgeTuck: CGFloat = 6
+    /// Nothing since 2026-12-10 (6 until then).
+    private let composerEdgeTuck: CGFloat = 0
 
     var factory: Factory
     var channel: ChatChannel
@@ -147,10 +148,12 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
           // would inset the LAYOUT bottom, which renders at the visual top) and reserve the
           // same room at its layout top = visual bottom.
           GeometryReader { geo in
-            // Poppin: Messages keeps 8pt between the newest bubble (or its read mark) and the
-            // field. A row brings 9 under itself (`MessageContainerView.runBottomGap`) and the
-            // bar's edge stands 5 over the field (2 in the app's bar modifier, 3 in the composer
-            // row), so the last 6 of the row's own empty room rest under the bar's edge.
+            // Poppin: 14pt stand between the newest bubble (or its read mark) and the field, as
+            // in Messages on Jackie's two pictures of 2026-12-10 (8pt until then: "Increase the
+            // gap between the last message bubble and the text box ... without moving the text
+            // box down"). A row brings 9 under itself (`MessageContainerView.runBottomGap`) and
+            // the bar's edge stands 5 over the field (2 in the app's bar modifier, 3 in the
+            // composer row): the row's own empty room ends at the bar's edge, none of it under it.
             let bottomInset: CGFloat = composerOverlaysList ? max(0, geo.safeAreaInsets.bottom - composerEdgeTuck) : 0
             let positionAnchor = UnitPoint(x: 0.5, y: bottomInset / max(1, geo.size.height + bottomInset))
             // Poppin: the band of the scroll area in which a row can be seen (`RowVisibility`).
