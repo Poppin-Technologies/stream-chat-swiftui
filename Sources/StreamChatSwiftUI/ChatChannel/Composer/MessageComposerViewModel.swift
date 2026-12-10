@@ -131,6 +131,15 @@ open class MessageComposerViewModel: ObservableObject {
         sent == text ? textStyles.styles(fitting: sent) : []
     }
 
+    /// Poppin (2026-12-09): a finger holds the send arrow to size the draft's words, and where
+    /// that hold stands. The composer takes the + away and puts a line over the field while
+    /// it lasts. ComposerTextSize.swift.
+    @Published public internal(set) var textSizing: ComposerTextSizing?
+
+    /// The size of the draft's words: what the field shows while the finger slides, and what
+    /// the send it ends in carries.
+    public let textSize = ComposerTextSizeBridge()
+
     /// Puts a message's words into the field for an edit, with their styles. The words as
     /// written: a message's `text` blocks the ones in Invisible Ink out.
     public func fillText(for message: ChatMessage?) {
@@ -356,6 +365,10 @@ open class MessageComposerViewModel: ObservableObject {
             checkChannelCooldown()
         }
 
+        // Poppin (2026-12-09): the size a slide from the send arrow set for THIS send. Taken
+        // first, so no way out of this function leaves it behind for a later message.
+        let slidSize = textSize.takePending()
+
         // Poppin: a reviewed voice note goes out alone (one voice attachment, empty text; the
         // server refuses voice + text) and never consumes the typed draft or the composer chips.
         if let pending = voiceRecordingToSend {
@@ -447,6 +460,7 @@ open class MessageComposerViewModel: ObservableObject {
                     extraData: extraData,
                     mediaChoices: mediaChoices,
                     textStyles: sentStyles,
+                    textSizePercent: slidSize,
                     quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
                 ) { [weak self] in
                     switch $0 {
@@ -470,6 +484,7 @@ open class MessageComposerViewModel: ObservableObject {
                     extraData: extraData,
                     mediaChoices: mediaChoices,
                     textStyles: sentStyles,
+                    textSizePercent: slidSize,
                     quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
                 ) { [weak self] in
                     switch $0 {
@@ -873,7 +888,10 @@ open class MessageComposerViewModel: ObservableObject {
         messageController.editMessage(
             text: adjustedText,
             attachments: utils.composerConfig.attachmentPayloadConverter(message),
-            textStyles: sendTextStyles(for: adjustedText)
+            textStyles: sendTextStyles(for: adjustedText),
+            // Poppin (2026-12-09): an edit keeps the size its message was sent at. Left out,
+            // the server would put the words back to normal.
+            textSizePercent: message.textSizePercent
         ) { [weak self] error in
             if error != nil {
                 self?.errorShown = true

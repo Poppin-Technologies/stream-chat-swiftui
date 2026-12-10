@@ -160,6 +160,10 @@ class InputTextView: UITextView, AccessibilityView {
         }
     }
 
+    /// Poppin (2026-12-09): how many times their normal size the words stand at, while a finger
+    /// slides from the send arrow (ComposerTextSize.swift). 1 at every other moment.
+    var textScale: CGFloat = 1
+
     /// Poppin (2026-11-30): where a pasted file or picture goes (ComposerPaste.swift). Nil: the
     /// field pastes words alone, as it always did.
     var pasteTarget: ComposerPasteTarget?

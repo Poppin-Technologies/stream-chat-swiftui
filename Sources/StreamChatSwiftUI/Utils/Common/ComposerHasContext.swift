@@ -20,3 +20,18 @@ public extension EnvironmentValues {
         set { self[ComposerHasContextKey.self] = newValue }
     }
 }
+
+/// True while the composer writes an edit of a sent message (2026-12-09). The slide from the
+/// send arrow that sizes a message is for a new message and for a reply: an edit keeps the
+/// size its message has. Set on the field row beside `composerHasContext`, which cannot tell
+/// a reply from an edit. Defaults to false.
+private struct ComposerIsEditingKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    var composerIsEditing: Bool {
+        get { self[ComposerIsEditingKey.self] }
+        set { self[ComposerIsEditingKey.self] = newValue }
+    }
+}

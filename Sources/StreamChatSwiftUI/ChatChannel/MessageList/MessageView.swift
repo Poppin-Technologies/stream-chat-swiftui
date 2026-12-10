@@ -185,6 +185,8 @@ public struct MessageTextView<Factory: ViewFactory>: View {
     }
 }
 
+/// Poppin (2026-12-09): a message sent at a size draws its emoji at that size where it is
+/// bigger than the large emoji are (`jumbomojiFont`, ComposerTextSize.swift).
 public struct EmojiTextView<Factory: ViewFactory>: View {
     var factory: Factory
     var message: ChatMessage
@@ -206,7 +208,7 @@ public struct EmojiTextView<Factory: ViewFactory>: View {
                     )
 
                     Text(message.adjustedText)
-                        .font(fonts.emoji)
+                        .font(message.jumbomojiFont(fonts.emoji))
                 }
                 .modifier(
                     factory.makeMessageViewModifier(
@@ -218,7 +220,7 @@ public struct EmojiTextView<Factory: ViewFactory>: View {
                 )
             } else {
                 Text(message.adjustedText)
-                    .font(fonts.emoji)
+                    .font(message.jumbomojiFont(fonts.emoji))
             }
         }
         .accessibilityIdentifier("MessageTextView")

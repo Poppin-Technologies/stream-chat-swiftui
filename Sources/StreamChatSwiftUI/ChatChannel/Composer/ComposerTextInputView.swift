@@ -2,6 +2,7 @@
 // Copyright © 2024 Stream.io Inc. All rights reserved.
 //
 
+import StreamChat
 import SwiftUI
 import UIKit
 
@@ -33,6 +34,8 @@ struct ComposerTextInputView: UIViewRepresentable {
         // Poppin (2026-11-22): text styles, see ComposerTextStyles.swift.
         context.coordinator.styles = context.environment.composerTextStyles
         inputTextView.textStorage.delegate = context.coordinator
+        // Poppin (2026-12-09): the size of the draft's words, see ComposerTextSize.swift.
+        context.coordinator.takeSize(context.environment.composerTextSize, for: inputTextView)
         // Poppin (2026-11-30): Paste takes a copied file or picture, see ComposerPaste.swift.
         inputTextView.pasteTarget = context.environment.composerPasteTarget
         inputTextView.keyboardPanel = context.environment.composerKeyboardPanel
@@ -50,6 +53,7 @@ struct ComposerTextInputView: UIViewRepresentable {
 
     func updateUIView(_ uiView: InputTextView, context: Context) {
         context.coordinator.styles = context.environment.composerTextStyles
+        context.coordinator.takeSize(context.environment.composerTextSize, for: uiView)
         uiView.pasteTarget = context.environment.composerPasteTarget
         uiView.keyboardPanel = context.environment.composerKeyboardPanel
         context.environment.composerKeyboardPanel?.field = uiView
@@ -76,6 +80,12 @@ struct ComposerTextInputView: UIViewRepresentable {
                 if uiView.contentSize.height != height {
                     uiView.contentSize.height = height
                 }
+                // Poppin (2026-12-09): sized words always fit the field (the slide stops where
+                // they would not), so they stand from its top. The field grows a moment after
+                // its words do, and in that moment it may have scrolled to its caret.
+                if let size = context.coordinator.size, size.percent > ChatTextSize.normalPercent {
+                    uiView.contentOffset = .zero
+                }
             }
         }
     }
@@ -98,6 +108,17 @@ struct ComposerTextInputView: UIViewRepresentable {
         /// This field has held styled words. Until then nothing is painted or stripped, so a
         /// plain draft is handled exactly as before.
         var paintsStyles = false
+
+        /// Poppin (2026-12-09): the size of the draft's words, and this field as the one that
+        /// shows it. See ComposerTextSize.swift.
+        private(set) var size: ComposerTextSizeBridge?
+
+        func takeSize(_ size: ComposerTextSizeBridge?, for field: InputTextView) {
+            self.size = size
+            size?.attach(field) { [weak self] field in
+                self?.updateHeight(field, shouldAnimate: false)
+            }
+        }
 
         init(
             textInput: ComposerTextInputView,

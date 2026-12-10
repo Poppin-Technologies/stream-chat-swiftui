@@ -101,6 +101,10 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
           // Poppin (2026-11-21): what this send does with its photos, in words (View Once).
           MediaChoiceLine(viewModel: viewModel)
 
+          // Poppin (2026-12-09): what a finger that holds the send arrow does next, in words
+          // (the slide that sizes a message, ComposerTextSize.swift).
+          ComposerTextSizeLine(viewModel: viewModel)
+
           // Poppin (2026-12-08): the field's row and the attachment picker are each read in a body
           // of their own in a Debug build (`StackIsland`, Utils), and so is the field inside its
           // row. Read inline, this body kept them all by value: closures of 87, 81 and 19 KB over
@@ -227,13 +231,21 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
   /// Poppin (2026-12-08): the field's row: the + on its left, the field, and what a voice
   /// recording lays over the row. `body` mounts it as an island.
   private var fieldRow: some View {
-    HStack(alignment: .bottom) {
+    // Poppin (2026-12-09): while a finger holds the send arrow to size the words, the + fades
+    // and gives the field its room (ComposerTextSize.swift). It stays mounted, so what it
+    // holds is there when it comes back; -8 takes the row's own gap after it away as well.
+    let sizing = viewModel.textSizing != nil
+    return HStack(alignment: .bottom) {
       factory.makeLeadingComposerView(
         state: $viewModel.pickerTypeState,
         channelConfig: channelConfig
       )
-      .padding(.trailing, -3)
-            
+      .frame(width: sizing ? 0 : nil, alignment: .leading)
+      .padding(.trailing, sizing ? -8 : -3)
+      .opacity(sizing ? 0 : 1)
+      .allowsHitTesting(!sizing)
+      .accessibilityHidden(sizing)
+
       StackIsland { inputField }
     }
     .padding(.top, composerHeight > 60 ? 6 : 3)
@@ -241,6 +253,8 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
     // Poppin: the row's own views learn whether this draft is a reply or an edit of a sent
     // message (composerHasContext): the app offers Send Later on a plain new message only.
     .environment(\.composerHasContext, quotedMessage != nil || editedMessage != nil)
+    // Poppin (2026-12-09): and whether it is an edit, which keeps its message's size.
+    .environment(\.composerIsEditing, editedMessage != nil)
     // Poppin: the app can move the field row's right edge in (composerRowTrailingInset).
     .modifier(ComposerRowTrailingInsetModifier())
     // Poppin: 6, was 12. The app's bar modifier now brings 12 under the field (Messages'
@@ -389,8 +403,10 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
   
   var textFieldHeight: CGFloat {
     let minHeight: CGFloat = TextSizeConstants.minimumHeight
-    let maxHeight: CGFloat = TextSizeConstants.maximumHeight
-    
+    // Poppin (2026-12-09): words a finger is sizing stand as tall as the slide gives them
+    // room (ComposerTextSize.swift); every other draft scrolls past the composer's own limit.
+    let maxHeight: CGFloat = viewModel.textSize.fieldMaxHeight ?? TextSizeConstants.maximumHeight
+
     if textHeight < minHeight {
       return minHeight
     }
@@ -515,6 +531,7 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
           currentHeight: textFieldHeight
         )
         .environment(\.composerTextStyles, viewModel.textStyles)
+        .environment(\.composerTextSize, viewModel.textSize)
         .environment(\.composerPasteTarget, viewModel.pasteTarget)
         .environment(\.composerKeyboardPanel, viewModel.keyboardPanel)
         .foregroundColor(Color(red: 0.57, green: 0.57, blue: 0.57))

@@ -122,8 +122,12 @@ extension NSAttributedString.Key {
 }
 
 extension InputTextView {
+    /// The font of plain words. Poppin (2026-12-09): at the size a finger on the send arrow
+    /// slid them to (`textScale`, ComposerTextSize.swift), so everything painted from it
+    /// (bold, italic, what is typed next) stands at that size too.
     private var plainFont: UIFont {
-        InjectedValues[\.utils].composerConfig.inputFont
+        let font = InjectedValues[\.utils].composerConfig.inputFont
+        return textScale == 1 ? font : font.withSize(font.pointSize * textScale)
     }
 
     var plainTextAttributes: [NSAttributedString.Key: Any] {
@@ -390,6 +394,9 @@ extension ComposerTextInputView.Coordinator: NSTextStorageDelegate {
 
     /// The view model set the field's text.
     func setText(_ newText: String, in field: InputTextView) {
+        // Poppin (2026-12-09): words a finger had sized are normal before others take their
+        // place (ComposerTextSize.swift).
+        size?.fieldTakesText(field)
         let arriving = styles?.takeArriving(with: newText)
         if let arriving, !arriving.isEmpty {
             // Words that come with their styles: an edit, a draft handed back.
