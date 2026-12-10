@@ -440,7 +440,11 @@ extension ViewFactory {
     public func makeSystemMessageView(
         message: ChatMessage
     ) -> some View {
-        SystemMessageView(message: message.text)
+        SystemMessageView(
+            message: message.isUnsent
+                ? UnsentMessageLine.words(isMine: message.isSentByCurrentUser, name: message.author.name)
+                : message.text
+        )
     }
     
     public func makeEmojiTextView(

@@ -183,11 +183,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                         )
                         .flippedUpsideDown()
                       }
-                      // Poppin: the newest row that draws as a bubble (a system or error line
-                      // carries no read indicator, so it must not take it from the bubble above).
-                      let newestBubbleId = viewModel.messages.first {
-                        !($0.type == .system || ($0.type == .error && $0.isBounced == false))
-                      }?.id
+                      // Poppin: the newest row that draws as a bubble (one of the chat's own
+                      // lines carries no read indicator, so it must not take it from the bubble
+                      // above).
+                      let newestBubbleId = viewModel.messages.first { !$0.drawsAsChatLine }?.id
                       // Poppin: each bubble's place among the loaded bubbles, for the readers
                       // view under it.
                       let readersPlaces = Self.readersPlaces(in: viewModel.messages)
@@ -634,9 +633,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         return Binding(get: { viewModel.heldRow.id }, set: { viewModel.listNamedHeldRow($0) })
     }
 
-    /// Poppin: a message that draws as a bubble. A system line or a plain error line is none.
+    /// Poppin: a message that draws as a bubble. One of the chat's own lines is none.
     private static func isBubble(_ message: ChatMessage) -> Bool {
-        !(message.type == .system || (message.type == .error && message.isBounced == false))
+        !message.drawsAsChatLine
     }
 
     /// Poppin: each bubble's place among the loaded bubbles, for the readers view under it

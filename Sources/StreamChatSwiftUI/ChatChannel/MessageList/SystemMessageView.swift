@@ -24,3 +24,20 @@ public struct SystemMessageView: View {
             .accessibilityIdentifier("SystemMessageView")
     }
 }
+
+/// Poppin: the words of the line a message leaves when its own sender unsent it, the same in a
+/// chat and in a list of chats: "You unsent a message" for the sender, "Alex unsent a message"
+/// for everyone else. `who` and `rest` are apart so a view can set the name in a heavier weight.
+public enum UnsentMessageLine {
+    public static let rest = " unsent a message"
+
+    public static func who(isMine: Bool, name: String?) -> String {
+        if isMine { return "You" }
+        let name = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return name.isEmpty ? "Someone" : name
+    }
+
+    public static func words(isMine: Bool, name: String?) -> String {
+        who(isMine: isMine, name: name) + rest
+    }
+}

@@ -104,3 +104,12 @@ public extension ChatMessage {
         return isSentByCurrentUser
     }
 }
+
+extension ChatMessage {
+    /// Poppin: a row that draws as the chat's own centred line and not as a bubble: a server
+    /// notice, an error that did not bounce, and the line a message leaves when its own sender
+    /// unsent it (`isUnsent`). Every rule that tells a line from a bubble asks here.
+    var drawsAsChatLine: Bool {
+        type == .system || (type == .error && isBounced == false) || isUnsent
+    }
+}

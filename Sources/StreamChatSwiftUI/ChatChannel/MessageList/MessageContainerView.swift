@@ -104,8 +104,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     /// viewer's own bubbles go aside to make room for their times; everyone else's bubbles and the
     /// chat's own lines stay where they are (Messages).
     private var timeSlideShift: CGFloat {
-        let isChatLine = message.type == .system || (message.type == .error && message.isBounced == false)
-        guard !isChatLine, message.isRightAligned || factory.isSentByCurrentUser(message: message) else {
+        guard !message.drawsAsChatLine, message.isRightAligned || factory.isSentByCurrentUser(message: message) else {
             return 0
         }
         return max(min(optionalOffset, 0), -TimeSlide.reach)
@@ -155,7 +154,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     /// An island of `body`.
     private var bubbleRow: some View {
         HStack(alignment: .bottom) {
-            if message.type == .system || (message.type == .error && message.isBounced == false) {
+            if message.drawsAsChatLine {
                 factory.makeSystemMessageView(message: message)
                   .overlay(
                     offsetDateView

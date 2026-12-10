@@ -814,7 +814,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             if currentAuthorId != previousAuthorId
                 || breaksReplyRun(newer: previousMessage, older: message)
                 || replyThreads.replyCount(of: message.id) > 0
-                || replyThreads.replyCount(of: previousMessage.id) > 0 {
+                || replyThreads.replyCount(of: previousMessage.id) > 0
+                // Poppin: the line an unsent message leaves stands between two runs, like a
+                // notice: the bubble under it opens a run and the bubble above it closes one.
+                || message.isUnsent || previousMessage.isUnsent {
                 temp[message.id]?.append(firstMessageKey)
                 var prevInfo = temp[previousMessage.id] ?? []
                 prevInfo.append(lastMessageKey)
