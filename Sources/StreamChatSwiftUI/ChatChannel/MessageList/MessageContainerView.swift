@@ -128,6 +128,12 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                 factory.makeMessageReadersView(channel: channel, message: message, place: readersPlace)
             }
         }
+        // Poppin (2026-12-10): under the reply view the conversation is blurred into soft shapes
+        // (`ReplyBackdropModifier`), a blur measured for bubbles of the normal size. A bubble whose
+        // words are sized bigger is larger than that blur and stood behind the thread as a blank
+        // panel across the screen, so it leaves with the cover and comes back with it. The thread's
+        // own rows are not under the cover and stay.
+        .opacity(replyViewCoversList && message.textSizePercent != nil ? 0 : 1)
         // Poppin (2026-12-04): the list's slide that shows the times moves the viewer's own row
         // aside (the bubble, what hangs under it and the faces). The row's backdrop stays.
         .offset(x: timeSlideShift)
