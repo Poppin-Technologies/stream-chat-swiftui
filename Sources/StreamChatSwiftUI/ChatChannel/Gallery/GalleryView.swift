@@ -19,6 +19,9 @@ public struct GalleryView: View {
     @Injected(\.images) private var images
 
     var imageAttachments: [ChatMessageImageAttachment]
+    /// Poppin (2026-12-11): one GIF or sticker opened big from its bubble. It has no image
+    /// attachment of its own, so the viewer takes the address of its file.
+    private var gif: URL?
     var author: ChatUser
     @Binding var isShown: Bool
     /// The receiver's one view of a photo that disappears after viewing: no Share (it could be saved),
@@ -52,6 +55,21 @@ public struct GalleryView: View {
             isProtected: false,
             onReply: nil
         )
+    }
+
+    /// Poppin (2026-12-11): the viewer for one GIF or sticker: no grid and no Reply.
+    init(gif: URL, author: ChatUser, isShown: Binding<Bool>) {
+        self.init(
+            imageAttachments: [],
+            author: author,
+            isShown: isShown,
+            selected: 0,
+            startsInGrid: false,
+            isOneTimeView: false,
+            isProtected: false,
+            onReply: nil
+        )
+        self.gif = gif
     }
 
     init(
@@ -239,7 +257,8 @@ public struct GalleryView: View {
     }
 
     private var sources: [URL] {
-        imageAttachments.map { attachment in
+        if let gif { return [gif] }
+        return imageAttachments.map { attachment in
             attachment.imageURL
         }
     }

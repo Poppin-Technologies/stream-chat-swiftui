@@ -22,6 +22,8 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
     /// Poppin (2026-11-21): an older GIF carries no size on the wire. Its shape then comes from the
     /// loaded file, so the GIF fills its frame and no bubble colour stands above and under it.
     @State private var loadedRatio: CGFloat?
+    /// Poppin (2026-12-11): the GIF or sticker opened big, in the photo viewer.
+    @State private var viewerShown = false
 
     public var body: some View {
         VStack(
@@ -42,12 +44,21 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
             // file arrived, and pushed the rows under the finger.
             // Poppin (2026-11-21): no GIPHY tag on the GIF (Messages shows none; the GIF search
             // keeps GIPHY's name).
+            // Poppin (2026-12-11, Jackie: "2x smaller they can click on it to see bigger"): a
+            // GIF or a sticker is drawn at half the bubble's width, and a tap opens it big.
             LazyGiphyView(
                 source: message.giphyAttachments[0].previewURL,
-                width: width,
+                width: shownWidth,
                 aspectRatio: shownAspectRatio,
                 onLoaded: giphyAspectRatio == nil ? { size in learnShape(from: size) } : nil
             )
+            .frame(maxWidth: shownWidth)
+            .contentShape(Rectangle())
+            .onTapGesture {
+                // Not while it is still being sent, and not a draft that still shows its buttons.
+                guard message.localState == nil, giphyActions.isEmpty else { return }
+                viewerShown = true
+            }
 
             if !giphyActions.isEmpty {
                 HStack {
@@ -81,7 +92,17 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
         )
         .frame(maxWidth: width)
         .accessibilityIdentifier("GiphyAttachmentView")
+        .fullScreenCover(isPresented: $viewerShown) {
+            GalleryView(
+                gif: message.giphyAttachments[0].previewURL,
+                author: message.author,
+                isShown: $viewerShown
+            )
+        }
     }
+
+    /// Poppin (2026-12-11): the width a GIF or a sticker is drawn at, half the bubble's.
+    private var shownWidth: CGFloat { width * 0.5 }
 
     /// Poppin: width over height from the message itself, nil when the wire did not carry them.
     private var giphyAspectRatio: CGFloat? {
