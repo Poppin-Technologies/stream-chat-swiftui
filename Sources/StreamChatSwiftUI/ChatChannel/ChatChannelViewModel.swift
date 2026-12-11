@@ -189,11 +189,30 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
 
     /// The row the scroll view says stands at its bottom edge, written by the scroll view
-    /// itself while `keepsPlaceWhilePaging` (`MessageListView` binds its position to it). It
-    /// is no published value on purpose: it changes with every row that passes the edge, and
-    /// nothing is drawn from it.
-    public final class HeldRow {
-        public var id: String?
+    /// itself while `keepsPlaceWhilePaging` (`WatchedScrollPosition` binds the list's
+    /// position to `id`). It is no published value of this view model on purpose: it changes
+    /// with every row that passes the edge, and only that modifier is drawn again by it.
+    ///
+    /// Poppin (2026-12-09): it is an object SwiftUI can watch, and has to be. The scroll view
+    /// keeps a copy of the row it is bound to and acts on the copy: the list is sent to a
+    /// copy that is not the scroll view's own row, and it is put back at the copy when rows
+    /// join or a row in sight grows. Until now the position was bound through two closures
+    /// over a plain value, made anew at every pass of the list's body. SwiftUI sees no change
+    /// through such a binding and reads it only when it is handed a new one, so the copy was
+    /// as old as the last pass. A pass made inside the scroll's own frame (a row comes into
+    /// sight and asks for the next page, which publishes `loadingNextMessages`) read the row
+    /// of the frame before, and a hard flick ended there, some two rows before the row that
+    /// asks: 13 of 14 flicks on a logged walk (iOS 26.4). ONE such binding kept for good is
+    /// never read again: no flick was cut, and each page that joined sent the list back to
+    /// the row read last, 41 lines (3 of 3 joins). Watched, the copy is the scroll view's
+    /// own row: 0 of 28 flicks cut, 40 lines a flick against 17, and the row in sight
+    /// stayed at 71 of 71 joins (the same walk). The scroll position lab shows all three in
+    /// half a minute with no chat (`scripts/ui-proof/scroll-position-lab` in the Poppin
+    /// folder): run it before any change to this binding. All of this from iOS 18 on:
+    /// iOS 17 keeps the binding made at each pass, on purpose
+    /// (`MessageListView.heldRowAtEachPass` says why).
+    public final class HeldRow: ObservableObject {
+        @Published public var id: String?
         /// Poppin (2026-12-07): the scroll view has named the row itself since the list was
         /// last sent somewhere (a jump to a message, the opening at the first unread one):
         /// the viewer moved the list. Only then does the scroll view keep that row in place
@@ -203,13 +222,25 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
 
     public let heldRow = HeldRow()
 
-    /// Poppin (2026-12-07): the scroll view's own word on the row at its bottom edge
-    /// (`MessageListView.heldRowBinding`). It comes when the viewer moves the list, never
+    /// This view model is writing `heldRow.id` itself: the word is its own, not the scroll
+    /// view's (`listNamedHeldRow`).
+    private var namesHeldRow = false
+
+    /// This view model's own word on the row the list holds, where the scroll view's own is
+    /// no row to hold (`holdRowInSight`, `checkForNewerMessages`): the list is sent to it.
+    /// No row once the place is no longer kept.
+    private func nameHeldRow(_ id: String?) {
+        namesHeldRow = true
+        heldRow.id = id
+        namesHeldRow = false
+    }
+
+    /// Poppin (2026-12-07): the scroll view's own word on the row at its bottom edge, told
+    /// by `heldRow` as it is written (`init`). It comes when the viewer moves the list, never
     /// when the list is sent somewhere. From the first word on, pages of newer messages may
     /// be asked for (`checkForNewerMessages`), and a row near the end that came into sight
     /// before it asks now: it does not appear a second time.
-    public func listNamedHeldRow(_ id: String?) {
-        heldRow.id = id
+    private func listNamedHeldRow(_ id: String?) {
         guard id != nil, !heldRow.namedByList else { return }
         heldRow.namedByList = true
         DispatchQueue.main.async { [weak self] in
@@ -255,7 +286,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// stays at 25 rows: on logged walks a page of 100 that joined lost the list's place
     /// (after a jump on iOS 26.4, and 100 messages ahead on iOS 17.5). On iOS 17 the next
     /// page is still asked for 12 rows ahead: a page that joined far under the screen pushed
-    /// the list 25 messages ahead there (3 of 9 rounds of hard flicks, 2026-12-07).
+    /// the list 25 messages ahead there (3 of 9 rounds of hard flicks, 2026-12-07). While
+    /// it is, iOS 17 keeps its list's position bound as before
+    /// (`MessageListView.heldRowAtEachPass`).
     private static let newerMessagesLead: Int = {
         if #available(iOS 18, *) {
             return 80
@@ -284,8 +317,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         guard keepsPlaceWhilePaging != keeps else { return }
         keepsPlaceWhilePaging = keeps
         heldRow.namedByList = false
-        if !keeps {
-            heldRow.id = nil
+        if !keeps, heldRow.id != nil {
+            nameHeldRow(nil)
         }
     }
     /// Set when the initial channel load failed with nothing to render - drives the error/Retry
@@ -438,7 +471,16 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 self?.scrolledId = scrollToMessage?.messageId
             }
         }
-              
+
+        // Poppin (2026-12-09): the scroll view's own word on the row it holds (`HeldRow`).
+        heldRow.$id
+            .dropFirst()
+            .sink { [weak self] id in
+                guard let self, !self.namesHeldRow else { return }
+                self.listNamedHeldRow(id)
+            }
+            .store(in: &cancellables)
+
         // Poppin: a bubble starts a reply that points at a part of itself (a checklist's task,
         // 2026-11-22). The conversation whose channel the message is in takes it, never the
         // library's own thread screen.
@@ -1091,7 +1133,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         // thread, a sync that came cut short) is a row named: the newest one in sight, since
         // the row that asked can stand up to `newerMessagesLead` rows ahead of the screen.
         if !keepsPlaceWhilePaging, heldRow.id == nil {
-            heldRow.id = messages[newestRowInSight() ?? index].messageId
+            nameHeldRow(messages[newestRowInSight() ?? index].messageId)
         }
         refreshPlaceKeeping()
 
@@ -1196,7 +1238,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
               let sight = newestRowInSight() else { return }
         let beside = max(0, sight - 2)...min(messages.count - 1, sight + 2)
         if let id = heldRow.id, beside.contains(where: { messages[$0].messageId == id }) { return }
-        heldRow.id = messages[sight].messageId
+        nameHeldRow(messages[sight].messageId)
     }
     
     private func save(lastDate: Date) {

@@ -374,9 +374,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                   }
                 }
                 // Poppin: bound all the while the list keeps its place under joining pages
-                // (`ChatChannelViewModel.keepsPlaceWhilePaging`), to a row id that redraws
-                // nothing when the scroll view writes it.
-                .modifier(ScrollPositionModifier(scrollPosition: viewModel.keepsPlaceWhilePaging ? heldRowBinding : .constant(nil), anchor: positionAnchor))
+                // (`ChatChannelViewModel.keepsPlaceWhilePaging`). From iOS 18 on to a row id
+                // that only the position's modifier watches: the scroll view's own word on
+                // its row redraws nothing else, and SwiftUI sees it change
+                // (`ChatChannelViewModel.HeldRow`). On iOS 17 through `heldRowAtEachPass`.
+                .modifier(ScrollPositionModifier(heldRow: viewModel.heldRow, atEachPass: heldRowAtEachPass, keepsPlace: viewModel.keepsPlaceWhilePaging, anchor: positionAnchor))
                 .coordinateSpace(name: scrollAreaId)
                 .onPreferenceChange(WidthPreferenceKey.self) { value in
                     if let value = value, value != width {
@@ -628,12 +630,22 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         }
     }
 
-    /// Poppin: the scroll view's own word on the row at its bottom edge, kept where a write
-    /// redraws nothing (`ChatChannelViewModel.heldRow`). The view model hears each word: it
-    /// tells that the viewer moved the list (`ChatChannelViewModel.listNamedHeldRow`).
-    private var heldRowBinding: Binding<String?> {
-        let viewModel = self.viewModel
-        return Binding(get: { viewModel.heldRow.id }, set: { viewModel.listNamedHeldRow($0) })
+    /// Poppin (2026-12-09): the list's position on iOS 17, nothing from iOS 18 on. There
+    /// it is still bound as it was before `ChatChannelViewModel.HeldRow` was watched:
+    /// through two closures made anew at every pass of this body, so a hard flick still
+    /// ends where the next page is asked for. That is on purpose. On iOS 17 the page is
+    /// asked for only 12 rows before the end (`ChatChannelViewModel.newerMessagesLead`),
+    /// and rows join only a list that rests: a flick that is cut rests at once, the page
+    /// joins and the next flick runs on, 34 to 39 lines a round of two hard flicks (iOS
+    /// 17.5, the landings of 2026-12-07 and 12-08). Watched, a round ran into the end of
+    /// the loaded rows and stood there: 25 lines, 14 of 14 rounds. Watch the row on iOS 17
+    /// only together with a longer lead there.
+    private var heldRowAtEachPass: Binding<String?>? {
+        if #available(iOS 18, *) {
+            return nil
+        }
+        let heldRow = viewModel.heldRow
+        return Binding(get: { heldRow.id }, set: { heldRow.id = $0 })
     }
 
     /// Poppin: a message that draws as a bubble. One of the chat's own lines is none.
@@ -862,16 +874,42 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
 /// Poppin: id of the room MessageListView reserves under an overlaying composer.
 let messageListBottomInsetId = "poppin.messageList.bottomInset"
 
+/// Poppin (2026-12-09): the list's position from iOS 18 on. The row the list holds is
+/// watched here and nowhere else, so that SwiftUI sees the scroll view's own word on it
+/// (`ChatChannelViewModel.HeldRow` says why it must) and nothing but this modifier is
+/// drawn again by it.
+@available(iOS 17, *)
+struct WatchedScrollPosition: ViewModifier {
+    @ObservedObject var heldRow: ChatChannelViewModel.HeldRow
+    var keepsPlace: Bool
+    var anchor: UnitPoint
+
+    func body(content: Content) -> some View {
+        content
+            .scrollPosition(id: keepsPlace ? $heldRow.id : .constant(nil), anchor: anchor)
+    }
+}
+
 struct ScrollPositionModifier: ViewModifier {
-    @Binding var scrollPosition: String?
+    /// The row the list holds (`ChatChannelViewModel.HeldRow`). It is not watched here:
+    /// from iOS 18 on `WatchedScrollPosition` watches it, on iOS 17 nothing does.
+    let heldRow: ChatChannelViewModel.HeldRow
+    /// iOS 17 only (`MessageListView.heldRowAtEachPass`).
+    var atEachPass: Binding<String?>?
+    /// The position is bound only while the list keeps its place under joining pages
+    /// (`ChatChannelViewModel.keepsPlaceWhilePaging`).
+    var keepsPlace: Bool
     /// Poppin: where the anchored row lands — `.top` unless the composer overlays the list,
     /// in which case the row must sit just above the bar, not at the hidden frame edge.
     var anchor: UnitPoint = .top
-    
+
     func body(content: Content) -> some View {
-        if #available(iOS 17, *) {
+        if #available(iOS 18, *) {
             content
-                .scrollPosition(id: $scrollPosition, anchor: anchor)
+                .modifier(WatchedScrollPosition(heldRow: heldRow, keepsPlace: keepsPlace, anchor: anchor))
+        } else if #available(iOS 17, *) {
+            content
+                .scrollPosition(id: keepsPlace ? (atEachPass ?? .constant(nil)) : .constant(nil), anchor: anchor)
         } else {
             content
         }
