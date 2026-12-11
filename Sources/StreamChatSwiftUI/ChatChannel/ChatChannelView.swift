@@ -308,7 +308,11 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                     factory.makeDateIndicatorView(dateString: viewModel.currentDateString!)
                     : nil
             )
-            .overlay(replyThreadOverlay(for: channel))
+            // Poppin (2026-12-11): the reply view lies over the list, so it takes the list's
+            // own top inset. It read the screen's whole inset: in a chat with a pinned bar,
+            // where the list starts under that bar, it drew the header's glass as an empty
+            // band under the bar whenever the thread was taller than the room it counted.
+            .overlay(replyThreadOverlay(for: channel).environment(\.messageListTopInset, listTopInset))
         } else {
             ZStack {
                 factory.makeEmptyMessagesView(for: channel, colors: colors)
