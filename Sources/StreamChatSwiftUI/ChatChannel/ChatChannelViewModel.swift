@@ -34,6 +34,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     }
 
     private var isActive = true
+    /// Poppin (2026-12-10): the engine told something while this screen was not the active
+    /// one, so it was not shown: `onViewAppear` then shows the engine's messages anew. An
+    /// appearance that missed nothing sets nothing. The first one found the messages of the
+    /// making set again, and every row was built a second time while the chat slid in.
+    private var missedWhileAway = false
     private var readsString = ""
     private var canMarkRead = true
     
@@ -467,7 +472,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             } else if messageController != nil, let jumpToReplyId = self?.messageCachingUtils.jumpToReplyId {
                 self?.scrolledId = jumpToReplyId
                 self?.messageCachingUtils.jumpToReplyId = nil
-            } else if messageController == nil {
+            } else if messageController == nil, self?.scrolledId != scrollToMessage?.messageId {
+                // Only a change is published: with no message to open at, this set nil over
+                // nil and the whole screen was drawn again half a second into every open.
                 self?.scrolledId = scrollToMessage?.messageId
             }
         }
@@ -528,6 +535,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 
         channelName = channel?.name ?? ""
         checkHeaderType()
+        // Poppin (2026-12-10): this view model has drawn the chat and its messages from the
+        // controller, so the engine does not tell them again one turn later (`heldIsDrawn`).
+        // That telling set the same messages a second time and sent the list to its newest
+        // row while the chat slid in. What it did besides is done here, before the first frame.
+        if messageController == nil {
+            channelController.heldIsDrawn()
+            readsString = channel?.readsString(without: chatClient.currentUserId) ?? ""
+            checkTypingIndicator()
+            checkOnlineIndicator(atMaking: true)
+            refreshMessageListIfNeeded()
+        }
         arrangeMessages()
         beginUnreadOpening(opensAtMessage: scrollToMessage != nil)
 
@@ -563,13 +581,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             guard let self else { return }
             // The first load has answered: the wait is over whatever it brought. The engine
             // has told the load's messages before it answers here.
-            self.awaitsFirstMessages = false
+            if self.awaitsFirstMessages {
+                self.awaitsFirstMessages = false
+            }
             // Poppin: the chat's first page has answered. A chat that still looks for its first
             // unread message has it now, or opens as a read chat does (`placeUnreadOpening`).
             self.firstLoadAnswered = true
             self.placeUnreadOpening()
             guard let error, self.channelController.channel == nil else {
-                self.channelLoadFailure = nil
+                if self.channelLoadFailure != nil {
+                    self.channelLoadFailure = nil
+                }
                 return
             }
             let failure = ChannelLoadFailure.classify(error)
@@ -910,6 +932,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         changes: [ListChange<ChatMessage>]
     ) {
         if !isActive {
+            missedWhileAway = true
             return
         }
 
@@ -977,8 +1000,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             updateScrolledIdToNewestMessage()
         }
         
-        if lastReadMessageId != nil && firstUnreadMessageId == nil {
-            firstUnreadMessageId = channelDataSource.firstUnreadMessageId
+        if lastReadMessageId != nil, firstUnreadMessageId == nil, let firstUnread = channelDataSource.firstUnreadMessageId {
+            firstUnreadMessageId = firstUnread
         }
 
         placeUnreadOpening()
@@ -1012,6 +1035,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         // active one catches up when it appears (`onViewAppear` publishes `messages`).
         if isActive {
             objectWillChange.send()
+        } else {
+            missedWhileAway = true
         }
     }
 
@@ -1031,12 +1056,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     
     public func onViewAppear() {
         setActive()
-        messages = channelDataSource.messages
+        if missedWhileAway {
+            missedWhileAway = false
+            messages = channelDataSource.messages
+        }
         // Poppin (2026-12-05): the engine now names the chat's first unread message, and this
         // screen takes its first position from it (`placeUnreadOpening`). This property keeps
         // what it did while the engine named none: it is cleared on every appearance, and only
         // Mark as Unread on a message sets it.
-        firstUnreadMessageId = nil
+        if firstUnreadMessageId != nil {
+            firstUnreadMessageId = nil
+        }
         listIsUp = true
         placeUnreadOpening()
         armUnreadOpeningLimit()
@@ -1333,7 +1363,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func checkReadIndicators(for channel: EntityChange<ChatChannel>) {
         switch channel {
         case let .update(chatChannel):
-            let newReadsString = chatChannel.readsString
+            let newReadsString = chatChannel.readsString(without: chatClient.currentUserId)
             if readsString == "" {
                 readsString = newReadsString
                 return
@@ -1367,7 +1397,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         }
     }
     
-    private func checkOnlineIndicator() {
+    private func checkOnlineIndicator(atMaking: Bool = false) {
         guard let channel else { return }
         let updated = !channel.lastActiveMembers.filter { member in
             member.id != chatClient.currentUserId && member.isOnline
@@ -1375,7 +1405,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         
         if updated != onlineIndicatorShown {
             onlineIndicatorShown = updated
-            triggerHeaderChange()
+            // At the making no toolbar stands yet: it is drawn with this value.
+            if !atMaking {
+                triggerHeaderChange()
+            }
         }
     }
     
@@ -1794,8 +1827,11 @@ extension ChatMessage: Identifiable {
 
 extension ChatChannel {
     
-    var readsString: String {
-        reads.map { read in
+    /// The other members' read marks as one string. The viewer's own is left out
+    /// (2026-12-10): no row draws it, and it moves at every open and every few seconds of a
+    /// scroll, which showed every message anew each time.
+    func readsString(without viewer: String?) -> String {
+        reads.filter { $0.user.id != viewer }.map { read in
             "\(read.user.id)-\(read.lastReadAt)"
         }
         .sorted()
