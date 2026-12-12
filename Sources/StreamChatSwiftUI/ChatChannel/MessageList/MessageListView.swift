@@ -490,12 +490,16 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 // Poppin: the arrow counts the unread messages still under what the viewer has
                 // been shown, and reads that from an object of its own (`ScrollToLatestArrow`).
                 // It stays up wherever the list rests while the loaded messages end under
-                // the chat's newest one (`atNewestMessage`).
+                // the chat's newest one (`atNewestMessage`). While the rows wait unseen for
+                // the chat's first position it is unseen too, and it fades in with them.
                 ScrollToLatestArrow(
                     factory: factory,
                     count: viewModel.unreadArrowCount,
                     onScrollToBottom: onScrollToBottom
                 )
+                .opacity(viewModel.unreadOpeningHoldsRows ? 0 : 1)
+                .animation(.easeOut(duration: 0.12), value: viewModel.unreadOpeningHoldsRows)
+                .allowsHitTesting(!viewModel.unreadOpeningHoldsRows)
             }
 
             if shouldShowTypingIndicator && !typingIsNewestRow {

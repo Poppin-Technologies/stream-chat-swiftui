@@ -313,6 +313,21 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
             // where the list starts under that bar, it drew the header's glass as an empty
             // band under the bar whenever the thread was taller than the room it counted.
             .overlay(replyThreadOverlay(for: channel).environment(\.messageListTopInset, listTopInset))
+            // Poppin (2026-12-11): a chat with many unread messages lays its rows out unseen
+            // until the list stands at the first of them. The loading view stands over them
+            // meanwhile (`ChatChannelViewModel.unreadOpeningShowsLoading`): the same view the
+            // chat shows while its first messages are on their way, in the same place.
+            .overlay(
+                ZStack {
+                    if viewModel.unreadOpeningShowsLoading {
+                        factory.makeChannelLoadingView()
+                            .environment(\.channelLoadingStandsInList, true)
+                            .transition(.asymmetric(insertion: .identity, removal: .opacity))
+                    }
+                }
+                .animation(.easeOut(duration: 0.12), value: viewModel.unreadOpeningShowsLoading)
+                .allowsHitTesting(false)
+            )
         } else {
             ZStack {
                 factory.makeEmptyMessagesView(for: channel, colors: colors)
