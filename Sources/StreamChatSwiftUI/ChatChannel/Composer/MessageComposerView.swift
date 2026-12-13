@@ -239,13 +239,15 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
     // the field its room here too and stays where it stood, at the row's bottom left: the card
     // grows around it, and the + stands over the card's second row.
     let expanded = viewModel.fieldExpanded
-    return HStack(alignment: .bottom) {
+    // The open card takes the row from its left edge, so the row has no gap then: a view of no
+    // width cannot take the gap back with a negative padding (the card stood 8 pt off centre).
+    return HStack(alignment: .bottom, spacing: expanded ? 0 : nil) {
       factory.makeLeadingComposerView(
         state: $viewModel.pickerTypeState,
         channelConfig: channelConfig
       )
       .frame(width: sizing || expanded ? 0 : nil, alignment: .leading)
-      .padding(.trailing, sizing || expanded ? -8 : -3)
+      .padding(.trailing, expanded ? 0 : (sizing ? -8 : -3))
       .opacity(sizing ? 0 : 1)
       .allowsHitTesting(!sizing)
       .accessibilityHidden(sizing)

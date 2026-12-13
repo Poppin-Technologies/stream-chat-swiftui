@@ -18,14 +18,12 @@ import SwiftUI
 
 public enum ComposerExpansion {
 
-    /// The keyboard's own curve (UIKit moves the keys on a spring of mass 3, stiffness 1000,
-    /// damping 500), so the card grows as the keys come up and folds as they leave: one motion.
-    public static let motion: Animation = .interpolatingSpring(
-        mass: 3,
-        stiffness: 1000,
-        damping: 500,
-        initialVelocity: 0
-    )
+    /// The card grows and folds in the keyboard's time. Measured frame by frame on iOS 17.5
+    /// (2026-12-13): the keys rise like a cubic ease out of 0.35 s, and the field follows them
+    /// within 10 ms. The spring passed around as "the keyboard's" (mass 3, stiffness 1000,
+    /// damping 500) is far slower: with it the card fell up to 110 pt behind the keys and caught
+    /// up in a second sweep.
+    public static let motion: Animation = .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.35)
 }
 
 private struct ComposerExpandedKey: EnvironmentKey {
