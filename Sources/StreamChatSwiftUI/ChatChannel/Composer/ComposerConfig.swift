@@ -29,6 +29,10 @@ public struct ComposerConfig {
     /// Optional per-channel composer placeholder (Poppin addition).
     /// When nil, the built-in rotating placeholder is used.
     public var composerPlaceholder: ((ChatChannel?) -> String)?
+    /// The field grows into a card of two rows while it has the focus or holds words: the words
+    /// on top, the leading and the trailing view under them (Poppin addition, 2026-12-13; see
+    /// ComposerExpansion.swift). Off: the field is the one row it always was.
+    public var expandsOnFocus: Bool
 
     public init(
         isVoiceRecordingEnabled: Bool = false,
@@ -45,7 +49,8 @@ public struct ComposerConfig {
         adjustMessageOnRead: @escaping (String) -> (String) = { $0 },
         attachmentPayloadConverter: @escaping (ChatMessage) -> [AnyAttachmentPayload]
             = ComposerConfig.defaultAttachmentPayloadConverter,
-        composerPlaceholder: ((ChatChannel?) -> String)? = nil
+        composerPlaceholder: ((ChatChannel?) -> String)? = nil,
+        expandsOnFocus: Bool = false
     ) {
         self.inputViewMinHeight = inputViewMinHeight
         self.inputViewMaxHeight = inputViewMaxHeight
@@ -61,6 +66,7 @@ public struct ComposerConfig {
         self.recordingViewHeight = recordingViewHeight
         self.voiceRecordingReviewsBeforeSend = voiceRecordingReviewsBeforeSend
         self.composerPlaceholder = composerPlaceholder
+        self.expandsOnFocus = expandsOnFocus
     }
     
     public static var defaultAttachmentPayloadConverter: (ChatMessage) -> [AnyAttachmentPayload] = { message in

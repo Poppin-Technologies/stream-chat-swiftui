@@ -26,7 +26,17 @@ public extension EnvironmentValues {
 struct ComposerRowTrailingInsetModifier: ViewModifier {
     @Environment(\.composerRowTrailingInset) private var inset
 
+    /// Poppin (2026-12-13): the field as a card of two rows takes the whole row and stands as
+    /// far from the left edge as from the right one (ComposerExpansion.swift).
+    let mirrored: Bool
+
+    init(mirrored: Bool = false) {
+        self.mirrored = mirrored
+    }
+
     func body(content: Content) -> some View {
-        content.padding(.trailing, inset)
+        content
+            .padding(.trailing, inset)
+            .padding(.leading, mirrored ? inset : 0)
     }
 }

@@ -40,6 +40,9 @@ struct ComposerTextInputView: UIViewRepresentable {
         inputTextView.pasteTarget = context.environment.composerPasteTarget
         inputTextView.keyboardPanel = context.environment.composerKeyboardPanel
         context.environment.composerKeyboardPanel?.field = inputTextView
+        // Poppin (2026-12-13): the field tells its composer when it takes or gives up the focus,
+        // see ComposerExpansion.swift.
+        context.coordinator.focusSink = context.environment.composerFocusSink
         inputTextView.placeholderLabel.text = placeholder
         inputTextView.contentInsetAdjustmentBehavior = .never
         inputTextView.setContentCompressionResistancePriority(.streamLow, for: .horizontal)
@@ -57,6 +60,7 @@ struct ComposerTextInputView: UIViewRepresentable {
         uiView.pasteTarget = context.environment.composerPasteTarget
         uiView.keyboardPanel = context.environment.composerKeyboardPanel
         context.environment.composerKeyboardPanel?.field = uiView
+        context.coordinator.focusSink = context.environment.composerFocusSink
         DispatchQueue.main.async {
             if uiView.markedTextRange == nil {
                 var shouldAnimate = false
@@ -152,6 +156,18 @@ struct ComposerTextInputView: UIViewRepresentable {
                     textInput.height = height
                 }
             }
+        }
+
+        /// Poppin (2026-12-13): where this field says that it took or gave up the focus
+        /// (ComposerExpansion.swift).
+        var focusSink: ((Bool) -> Void)?
+
+        func textViewDidBeginEditing(_ textView: UITextView) {
+            focusSink?(true)
+        }
+
+        func textViewDidEndEditing(_ textView: UITextView) {
+            focusSink?(false)
         }
 
         func textViewDidChangeSelection(_ textView: UITextView) {

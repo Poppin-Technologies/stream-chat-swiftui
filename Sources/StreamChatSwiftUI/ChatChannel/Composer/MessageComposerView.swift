@@ -235,28 +235,36 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
     // and gives the field its room (ComposerTextSize.swift). It stays mounted, so what it
     // holds is there when it comes back; -8 takes the row's own gap after it away as well.
     let sizing = viewModel.textSizing != nil
+    // Poppin (2026-12-13): the field as a card of two rows (ComposerExpansion.swift). The + gives
+    // the field its room here too and stays where it stood, at the row's bottom left: the card
+    // grows around it, and the + stands over the card's second row.
+    let expanded = viewModel.fieldExpanded
     return HStack(alignment: .bottom) {
       factory.makeLeadingComposerView(
         state: $viewModel.pickerTypeState,
         channelConfig: channelConfig
       )
-      .frame(width: sizing ? 0 : nil, alignment: .leading)
-      .padding(.trailing, sizing ? -8 : -3)
+      .frame(width: sizing || expanded ? 0 : nil, alignment: .leading)
+      .padding(.trailing, sizing || expanded ? -8 : -3)
       .opacity(sizing ? 0 : 1)
       .allowsHitTesting(!sizing)
       .accessibilityHidden(sizing)
+      // The card is the later sibling: without this it would take the touches meant for the +.
+      .zIndex(expanded ? 1 : 0)
 
       StackIsland { inputField }
     }
-    .padding(.top, composerHeight > 60 ? 6 : 3)
+    .padding(.top, expanded || composerHeight > 60 ? 6 : 3)
     .padding(.horizontal, 8)
     // Poppin: the row's own views learn whether this draft is a reply or an edit of a sent
     // message (composerHasContext): the app offers Send Later on a plain new message only.
     .environment(\.composerHasContext, quotedMessage != nil || editedMessage != nil)
     // Poppin (2026-12-09): and whether it is an edit, which keeps its message's size.
     .environment(\.composerIsEditing, editedMessage != nil)
+    // Poppin (2026-12-13): and whether the field stands as a card of two rows.
+    .environment(\.composerExpanded, expanded)
     // Poppin: the app can move the field row's right edge in (composerRowTrailingInset).
-    .modifier(ComposerRowTrailingInsetModifier())
+    .modifier(ComposerRowTrailingInsetModifier(mirrored: expanded))
     // Poppin: 6, was 12. The app's bar modifier now brings 12 under the field (Messages'
     // 8pt above the home-bar area), so 6 keeps the keyboard-up gap where it was.
     .padding(.bottom, keyboardShown ? 6 : 0)
@@ -534,6 +542,9 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
         .environment(\.composerTextSize, viewModel.textSize)
         .environment(\.composerPasteTarget, viewModel.pasteTarget)
         .environment(\.composerKeyboardPanel, viewModel.keyboardPanel)
+        .environment(\.composerFocusSink, { [weak viewModel] focused in
+          viewModel?.fieldFocusChanged(focused)
+        })
         .foregroundColor(Color(red: 0.57, green: 0.57, blue: 0.57))
         .accessibilityIdentifier("ComposerTextInputView")
         .accessibilityElement(children: .contain)
@@ -556,12 +567,15 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
       .frame(height: textFieldHeight)
       // Poppin (2026-11-21): the words keep clear of the app's choice buttons (View Once, No
       // Screenshots, and Invisible Ink since 2026-11-22), which stand beside the send arrow
-      // while the draft holds a photo.
-      .padding(.trailing, viewModel.choiceButtonsRoom)
+      // while the draft holds a photo. In the card they stand under the words.
+      .padding(.trailing, expanded ? 0 : viewModel.choiceButtonsRoom)
     }
     .padding(.vertical, shouldAddVerticalPadding ? inputPaddingsConfig.vertical : 0)
     .padding(.leading, inputPaddingsConfig.leading)
-    .padding(.trailing, inputPaddingsConfig.trailing)
+    // Poppin (2026-12-13): in the card the words take the whole row, and a row under them, as
+    // tall as one line, holds the leading and the trailing view (ComposerExpansion.swift).
+    .padding(.trailing, expanded ? inputPaddingsConfig.leading : inputPaddingsConfig.trailing)
+    .padding(.bottom, expanded ? TextSizeConstants.minimumHeight : 0)
     // Poppin (2026-11-30): one line of the app's own inside the box, over everything in it and
     // as wide as the box (Send Later's time pill, as Apple Messages draws it). What that line
     // says about the box (`composerBoxNote`) sets the hint above and the outline below.
@@ -602,6 +616,11 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
     !addedFileURLs.isEmpty || !addedAssets.isEmpty
   }
   
+  /// Poppin (2026-12-13): the field stands as a card of two rows (ComposerExpansion.swift).
+  private var expanded: Bool {
+    viewModel.fieldExpanded
+  }
+
   private var isInCooldown: Bool {
     cooldownDuration > 0
   }

@@ -1,0 +1,56 @@
+//
+// ComposerExpansion.swift
+// StreamChatSwiftUI (Poppin fork)
+//
+// Poppin (2026-12-13): the message field grows into a card of two rows (Jackie 2026-12-12, with
+// a recording of ChatGPT's field: "when you click on textbox it expand and put everything below
+// it"). At rest the field is the one row it always was: the leading view, then the field with
+// the trailing view inside its right edge. While the field has the focus, or holds words, the
+// field takes the whole row: its words stand on the top row at full width, and a row under
+// them, as tall as one line, holds the leading view at the left and the trailing view at the
+// right. Neither of the two moves: both stand at the row's bottom before and after, and the
+// card grows up and to the left around them. It folds back when the focus leaves an empty field.
+//
+// Off unless the app asks for it (`ComposerConfig.expandsOnFocus`).
+//
+
+import SwiftUI
+
+public enum ComposerExpansion {
+
+    /// The keyboard's own curve (UIKit moves the keys on a spring of mass 3, stiffness 1000,
+    /// damping 500), so the card grows as the keys come up and folds as they leave: one motion.
+    public static let motion: Animation = .interpolatingSpring(
+        mass: 3,
+        stiffness: 1000,
+        damping: 500,
+        initialVelocity: 0
+    )
+}
+
+private struct ComposerExpandedKey: EnvironmentKey {
+    static let defaultValue: Bool = false
+}
+
+public extension EnvironmentValues {
+    /// True while the message field stands as a card of two rows. The composer sets it on its
+    /// field row, so the app's own views in that row (the leading view, the trailing view) can
+    /// draw for the card. Defaults to false.
+    var composerExpanded: Bool {
+        get { self[ComposerExpandedKey.self] }
+        set { self[ComposerExpandedKey.self] = newValue }
+    }
+}
+
+private struct ComposerFocusSinkKey: EnvironmentKey {
+    static let defaultValue: ((Bool) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    /// Where the field's text view says that it took or gave up the focus
+    /// (`ComposerTextInputView`): the composer's view model, which decides the field's shape.
+    var composerFocusSink: ((Bool) -> Void)? {
+        get { self[ComposerFocusSinkKey.self] }
+        set { self[ComposerFocusSinkKey.self] = newValue }
+    }
+}

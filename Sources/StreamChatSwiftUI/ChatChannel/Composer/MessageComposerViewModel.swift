@@ -178,6 +178,34 @@ open class MessageComposerViewModel: ObservableObject {
                 suggestions = [String: Any]()
                 mentionedUsers = Set<ChatUser>()
             }
+            // Poppin (2026-12-13): words keep the field's card standing when the focus leaves, and
+            // a field emptied without the focus folds back (ComposerExpansion.swift).
+            settleFieldExpansion()
+        }
+    }
+
+    // MARK: - Poppin: the field as a card of two rows (2026-12-13, ComposerExpansion.swift)
+
+    /// The field has the focus: the keys are up, or a panel of the app's stands in their place.
+    private var fieldFocused = false
+
+    /// The field stands as a card of two rows: the app asked for the card
+    /// (`ComposerConfig.expandsOnFocus`), and the field has the focus or holds words.
+    @Published public private(set) var fieldExpanded = false
+
+    /// The field's text view took or gave up the focus.
+    func fieldFocusChanged(_ focused: Bool) {
+        fieldFocused = focused
+        settleFieldExpansion()
+    }
+
+    /// Grows or folds the field where its state asks for the other shape, in the keyboard's own
+    /// time: the two are one motion.
+    private func settleFieldExpansion() {
+        let wanted = utils.composerConfig.expandsOnFocus && (fieldFocused || !text.isEmpty)
+        guard wanted != fieldExpanded else { return }
+        withAnimation(ComposerExpansion.motion) {
+            fieldExpanded = wanted
         }
     }
 
