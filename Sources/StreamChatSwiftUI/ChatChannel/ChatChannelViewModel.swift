@@ -226,9 +226,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// own row: 0 of 28 flicks cut, 40 lines a flick against 17, and the row in sight
     /// stayed at 71 of 71 joins (the same walk). The scroll position lab shows all three in
     /// half a minute with no chat (`scripts/ui-proof/scroll-position-lab` in the Poppin
-    /// folder): run it before any change to this binding. All of this from iOS 18 on:
-    /// iOS 17 keeps the binding made at each pass, on purpose
-    /// (`MessageListView.heldRowAtEachPass` says why).
+    /// folder): run it before any change to this binding. iOS 17 is bound this way too
+    /// since 2026-12-12. Until then it kept the binding made at each pass: watched, a round
+    /// of hard flicks ran into the end of the loaded rows and stood there (25 lines, 14 of
+    /// 14 rounds on iOS 17.5), as long as the next page was asked for only 12 rows ahead
+    /// (`newerMessagesLead` says what that waited for).
     public final class HeldRow: ObservableObject {
         @Published public var id: String?
         /// Poppin (2026-12-07): the scroll view has named the row itself since the list was
@@ -236,6 +238,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         /// the viewer moved the list. Only then does the scroll view keep that row in place
         /// when rows join (`checkForNewerMessages`).
         public var namedByList = false
+        /// Poppin (2026-12-12), iOS 17 only: the point of the list's height at which the
+        /// row that is named next stands, so that the scroll view puts it there and
+        /// nowhere else (`holdPlaceByHand`). Nil at all other times: the list's own anchor.
+        @Published public var sendAnchor: UnitPoint?
     }
 
     public let heldRow = HeldRow()
@@ -271,6 +277,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// that scroll view was found: rows then join at once.
     public final class ListMotion {
         public var isMoving: (() -> Bool)?
+        /// Poppin (2026-12-12): iOS 17 only, nil from iOS 18 on (`holdPlaceByHand`). Where
+        /// the list's area lies in the scroll view's own space, and a move of the scroll
+        /// view's offset by so many points.
+        public var area: (() -> ClosedRange<CGFloat>?)?
+        public var shift: ((CGFloat) -> Void)?
     }
 
     public let listMotion = ListMotion()
@@ -302,17 +313,13 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// 105 rows under the screen. Until then it was 12 rows ahead, and a hard flick stood at
     /// the end of the loaded rows every 25 messages until the next page had joined. The page
     /// stays at 25 rows: on logged walks a page of 100 that joined lost the list's place
-    /// (after a jump on iOS 26.4, and 100 messages ahead on iOS 17.5). On iOS 17 the next
-    /// page is still asked for 12 rows ahead: a page that joined far under the screen pushed
-    /// the list 25 messages ahead there (3 of 9 rounds of hard flicks, 2026-12-07). While
-    /// it is, iOS 17 keeps its list's position bound as before
-    /// (`MessageListView.heldRowAtEachPass`).
-    private static let newerMessagesLead: Int = {
-        if #available(iOS 18, *) {
-            return 80
-        }
-        return 12
-    }()
+    /// (after a jump on iOS 26.4, and 100 messages ahead on iOS 17.5). iOS 17 asks 80 rows
+    /// ahead too since 2026-12-12. Until then it asked 12 rows ahead: a page that joined far
+    /// under the screen pushed the list 25 messages ahead there (3 of 9 rounds of hard
+    /// flicks, 2026-12-07). The distance was not the cause: the scroll view of iOS 17 holds
+    /// no row under such a join in this list, and the list is held by hand there now
+    /// (`holdPlaceByHand`).
+    private static let newerMessagesLead = 80
 
     /// While the list goes to a message that was jumped to (`scrolledId` is set for the two
     /// seconds of its scroll and highlight) only a row this near the end asks, as it was
@@ -957,7 +964,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         if holdsRowsBack() {
             return
         }
-        if loadingNextMessages, messages.count != self.messages.count {
+        if loadingNextMessages, messages.count != self.messages.count, !holdPlaceByHand(joining: messages) {
             holdRowInSight()
         }
         show(messages, changes: changes)
@@ -1227,7 +1234,9 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             }
             self.newerRowsWait = false
             if self.isActive {
-                self.holdRowInSight()
+                if !self.holdPlaceByHand(joining: self.channelDataSource.messages) {
+                    self.holdRowInSight()
+                }
                 self.show(self.channelDataSource.messages, changes: [], animation: .notAnimated)
             }
             // A page that is still on its way settles when it lands.
@@ -1287,6 +1296,117 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         let beside = max(0, sight - 2)...min(messages.count - 1, sight + 2)
         if let id = heldRow.id, beside.contains(where: { messages[$0].messageId == id }) { return }
         nameHeldRow(messages[sight].messageId)
+    }
+
+    /// Poppin (2026-12-12): iOS 17 holds the list by hand when rows join; from iOS 18 on the
+    /// scroll view does it.
+    static let holdsPlaceByHand: Bool = {
+        if #available(iOS 18, *) {
+            return false
+        }
+        return true
+    }()
+
+    /// iOS 17 only: the edges of the rows that stand in the list's sight, in the scroll
+    /// area's space, as each row last told them (`rowMoved`). A row that is taken away
+    /// with no last word leaves its edges behind. They are never read: only rows in sight
+    /// are (`rowsOnScreen`), and a row that comes back tells its edges anew.
+    private var rowEdges: [String: ClosedRange<CGFloat>] = [:]
+
+    /// iOS 17 only: counts the joins the list was held through, so that what a hold leaves
+    /// for later does nothing once the next one has begun (`holdPlaceByHand`).
+    private var placeHolds = 0
+
+    /// iOS 17 only: a hold by hand is under way (`holdPlaceByHand`). The scroll view lays
+    /// the joined rows out once before it goes to the named row, and a row that only
+    /// passes the screen in that pass was shown to nobody: nothing counts as shown
+    /// meanwhile (`handleMessageVisibility`), and what stands in sight at its end does.
+    private var holdingPlace = false
+
+    /// Poppin (2026-12-12): on iOS 17 the scroll view does not keep `heldRow` in place when
+    /// rows of a newer page join away from the list's end. Its offset stays as it is and
+    /// the list stands a page ahead (logged walks on iOS 17.5, 2026-12-11: the same offset
+    /// to the point before and after such a join). A lab with no chat in it (in the Poppin
+    /// folder, `scripts/ui-proof/chat-first-unread-walk/out-2026-12-12/lab17x`) shows what
+    /// costs it its hold there, each alone and each a part of this list: a row that
+    /// watches its own place (`RowVisibility`, 5 of 5 joins pushed), a row that publishes
+    /// as it appears (5 of 5), a view before the rows that draws nothing (the
+    /// conversation's end view, 16 of 16, in a stack of its own too). What it still does
+    /// there is go to a row that is NAMED to it. So on iOS 17 the list is held by a row:
+    /// right before rows are shown, a row that stands whole in sight is named, together
+    /// with the point of the list's height at which it stands (`HeldRow.sendAnchor`), and
+    /// the scroll view puts it back there by itself. It has to be a row the scroll view
+    /// does not hold: naming the held one changes nothing and sends the list nowhere.
+    /// After 0.12 seconds the row is looked at once more and moved by what it then
+    /// stands beside its place. Measured on iOS 17.5: in the lab (2026-12-12), with rows
+    /// of uneven height and all three ingredients, the row stood within a point of its
+    /// place after 20 of 20 joins, the list's end among them; on a logged walk of the app
+    /// (2026-12-13) the row in sight stayed at 18 of 18 joins and stood at most 6 points
+    /// beside its place at the second look, against 13 of 25 joins that pushed the list
+    /// a page with this hold switched off (a logged walk of 2026-12-12).
+    /// What does NOT work there, measured in the same lab with rows of uneven height: an
+    /// offset moved by what the content grew by (up to 27 rows beside the place: the
+    /// content's size follows guessed heights on both sides of the screen), and a row put
+    /// back as soon as it tells its place (9 to 17 rows: its first word comes from a
+    /// layout pass before the content has grown).
+    /// Only while the scroll view follows the viewer, as `holdRowInSight`, which stays the
+    /// way from iOS 18 on and wherever no row can be named here.
+    private func holdPlaceByHand(joining joined: LazyCachedMapCollection<ChatMessage>) -> Bool {
+        guard Self.holdsPlaceByHand, keepsPlaceWhilePaging, heldRow.namedByList,
+              !goingToNewestPage, scrolledId == nil, joined.count != messages.count,
+              let area = listMotion.area?(), let sight = newestRowInSight() else { return false }
+        let room = area.upperBound - area.lowerBound
+        for index in sight..<min(sight + 6, messages.count) {
+            let row = messages[index]
+            guard row.messageId != heldRow.id, rowsOnScreen.contains(row.id),
+                  let edges = rowEdges[row.id], edges.lowerBound >= area.lowerBound,
+                  edges.upperBound <= area.upperBound else { continue }
+            let free = room - (edges.upperBound - edges.lowerBound)
+            guard free > 1 else { continue }
+            placeHolds += 1
+            let hold = placeHolds
+            let id = row.id
+            let edge = edges.lowerBound
+            holdingPlace = true
+            heldRow.sendAnchor = UnitPoint(x: 0.5, y: (edge - area.lowerBound) / free)
+            nameHeldRow(row.messageId)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) { [weak self] in
+                self?.putBack(id, to: edge, hold: hold)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                guard let self, self.placeHolds == hold else { return }
+                self.heldRow.sendAnchor = nil
+                self.holdingPlace = false
+                if self.unreadOpening == .none, let sight = self.newestRowInSight() {
+                    self.noteShown(self.messages[sight])
+                }
+            }
+            return true
+        }
+        return false
+    }
+
+    /// iOS 17 only: the row the list was held by is moved to where it stood, when it is
+    /// still in sight and the list has not been moved since.
+    private func putBack(_ id: String, to edge: CGFloat, hold: Int) {
+        guard placeHolds == hold, listMotion.isMoving?() != true, rowsOnScreen.contains(id),
+              let now = rowEdges[id]?.lowerBound else { return }
+        if abs(now - edge) > 0.5 {
+            listMotion.shift?(now - edge)
+        }
+    }
+
+    /// iOS 17 only: a row's edges in the scroll area's space changed, or the row left the
+    /// list's sight (nil) (`MessageListView.rowMoved`, `RowPlace`). Kept whatever
+    /// `rowsOnScreen` says at that moment: a row tells its edges and that it is in sight
+    /// through two actions, and its edges are told again only when they change. Kept only
+    /// for rows already in `rowsOnScreen` and dropped when a row left it, they were missing
+    /// for all 6 rows in sight at the second of two joins 0.8 seconds apart (1 of 18 joins
+    /// on a logged walk, 2026-12-13, iOS 17.5; kept this way they were there for 6 of 6
+    /// at all 18). With no edges no row is named and the join pushes the list a page: a
+    /// walk of that text went 75 lines on with no touch (2026-12-12).
+    func rowMoved(_ message: ChatMessage, edges: ClosedRange<CGFloat>?) {
+        rowEdges[message.id] = edges
     }
     
     private func save(lastDate: Date) {
@@ -1688,7 +1808,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             return
         }
         rowsOnScreen.insert(message.id)
-        if visible, unreadOpening == .none {
+        if visible, unreadOpening == .none, !holdingPlace {
             noteShown(message)
         }
     }

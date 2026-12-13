@@ -335,6 +335,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                             }
                             : nil
                           )
+                          // Poppin (2026-12-12): on iOS 17 the whole row tells its edges, for
+                          // the hold by a row (`ChatChannelViewModel.holdPlaceByHand`).
+                          .modifier(RowPlace(sight: sight, space: scrollAreaId, moved: rowMoved(message)))
                           .flippedUpsideDown()
 
                         }
@@ -374,11 +377,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                   }
                 }
                 // Poppin: bound all the while the list keeps its place under joining pages
-                // (`ChatChannelViewModel.keepsPlaceWhilePaging`). From iOS 18 on to a row id
-                // that only the position's modifier watches: the scroll view's own word on
-                // its row redraws nothing else, and SwiftUI sees it change
-                // (`ChatChannelViewModel.HeldRow`). On iOS 17 through `heldRowAtEachPass`.
-                .modifier(ScrollPositionModifier(heldRow: viewModel.heldRow, atEachPass: heldRowAtEachPass, keepsPlace: viewModel.keepsPlaceWhilePaging, anchor: positionAnchor))
+                // (`ChatChannelViewModel.keepsPlaceWhilePaging`). To a row id that only the
+                // position's modifier watches: the scroll view's own word on its row redraws
+                // nothing else, and SwiftUI sees it change (`ChatChannelViewModel.HeldRow`).
+                .modifier(ScrollPositionModifier(heldRow: viewModel.heldRow, keepsPlace: viewModel.keepsPlaceWhilePaging, anchor: positionAnchor))
                 .coordinateSpace(name: scrollAreaId)
                 .onPreferenceChange(WidthPreferenceKey.self) { value in
                     if let value = value, value != width {
@@ -634,22 +636,15 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         }
     }
 
-    /// Poppin (2026-12-09): the list's position on iOS 17, nothing from iOS 18 on. There
-    /// it is still bound as it was before `ChatChannelViewModel.HeldRow` was watched:
-    /// through two closures made anew at every pass of this body, so a hard flick still
-    /// ends where the next page is asked for. That is on purpose. On iOS 17 the page is
-    /// asked for only 12 rows before the end (`ChatChannelViewModel.newerMessagesLead`),
-    /// and rows join only a list that rests: a flick that is cut rests at once, the page
-    /// joins and the next flick runs on, 34 to 39 lines a round of two hard flicks (iOS
-    /// 17.5, the landings of 2026-12-07 and 12-08). Watched, a round ran into the end of
-    /// the loaded rows and stood there: 25 lines, 14 of 14 rounds. Watch the row on iOS 17
-    /// only together with a longer lead there.
-    private var heldRowAtEachPass: Binding<String?>? {
-        if #available(iOS 18, *) {
-            return nil
+    /// Poppin (2026-12-12): on iOS 17 a row tells the view model its edges each time they
+    /// change (`RowPlace`), so that the list can be held by a row when rows join
+    /// (`ChatChannelViewModel.holdPlaceByHand`). Nothing from iOS 18 on.
+    private func rowMoved(_ message: ChatMessage) -> ((ClosedRange<CGFloat>?) -> Void)? {
+        guard ChatChannelViewModel.holdsPlaceByHand else { return nil }
+        let model = self.viewModel
+        return { edges in
+            model.rowMoved(message, edges: edges)
         }
-        let heldRow = viewModel.heldRow
-        return Binding(get: { heldRow.id }, set: { heldRow.id = $0 })
     }
 
     /// Poppin: a message that draws as a bubble. One of the chat's own lines is none.
@@ -878,10 +873,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
 /// Poppin: id of the room MessageListView reserves under an overlaying composer.
 let messageListBottomInsetId = "poppin.messageList.bottomInset"
 
-/// Poppin (2026-12-09): the list's position from iOS 18 on. The row the list holds is
-/// watched here and nowhere else, so that SwiftUI sees the scroll view's own word on it
-/// (`ChatChannelViewModel.HeldRow` says why it must) and nothing but this modifier is
-/// drawn again by it.
+/// Poppin (2026-12-09): the list's position, from iOS 17 on since 2026-12-12 (until then
+/// from iOS 18 on). The row the list holds is watched here and nowhere else, so that
+/// SwiftUI sees the scroll view's own word on it (`ChatChannelViewModel.HeldRow` says why
+/// it must) and nothing but this modifier is drawn again by it. On iOS 17 a row that is
+/// named to hold the list through a join comes with its own point (`HeldRow.sendAnchor`).
 @available(iOS 17, *)
 struct WatchedScrollPosition: ViewModifier {
     @ObservedObject var heldRow: ChatChannelViewModel.HeldRow
@@ -890,16 +886,14 @@ struct WatchedScrollPosition: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .scrollPosition(id: keepsPlace ? $heldRow.id : .constant(nil), anchor: anchor)
+            .scrollPosition(id: keepsPlace ? $heldRow.id : .constant(nil), anchor: heldRow.sendAnchor ?? anchor)
     }
 }
 
 struct ScrollPositionModifier: ViewModifier {
     /// The row the list holds (`ChatChannelViewModel.HeldRow`). It is not watched here:
-    /// from iOS 18 on `WatchedScrollPosition` watches it, on iOS 17 nothing does.
+    /// `WatchedScrollPosition` watches it.
     let heldRow: ChatChannelViewModel.HeldRow
-    /// iOS 17 only (`MessageListView.heldRowAtEachPass`).
-    var atEachPass: Binding<String?>?
     /// The position is bound only while the list keeps its place under joining pages
     /// (`ChatChannelViewModel.keepsPlaceWhilePaging`).
     var keepsPlace: Bool
@@ -908,12 +902,38 @@ struct ScrollPositionModifier: ViewModifier {
     var anchor: UnitPoint = .top
 
     func body(content: Content) -> some View {
-        if #available(iOS 18, *) {
+        if #available(iOS 17, *) {
             content
                 .modifier(WatchedScrollPosition(heldRow: heldRow, keepsPlace: keepsPlace, anchor: anchor))
-        } else if #available(iOS 17, *) {
+        } else {
             content
-                .scrollPosition(id: keepsPlace ? (atEachPass ?? .constant(nil)) : .constant(nil), anchor: anchor)
+        }
+    }
+}
+
+/// Poppin (2026-12-12), iOS 17 only (`moved` is nil from iOS 18 on, and nothing is
+/// measured): a whole row tells its two edges in the scroll area's space each time they
+/// change, in whole points, and nil once it stands outside the list's sight. The scroll
+/// view places the WHOLE row when a row is named to it, so the hold by a row needs these
+/// edges and not those of the message inside the row, which `RowVisibility` measures:
+/// named by the inner edges, the row came to stand 2 to 30 points beside its place (42
+/// of 42 joins on a logged walk, iOS 17.5), named by these, 0 to 6 points (18 of 18
+/// joins, 2026-12-13).
+private struct RowPlace: ViewModifier {
+    let sight: ClosedRange<CGFloat>
+    let space: String
+    let moved: ((ClosedRange<CGFloat>?) -> Void)?
+
+    func body(content: Content) -> some View {
+        if #available(iOS 16.0, *), let moved {
+            content
+                .onGeometryChange(for: ClosedRange<CGFloat>?.self) { proxy in
+                    let frame = proxy.frame(in: .named(space))
+                    guard frame.maxY > sight.lowerBound, frame.minY < sight.upperBound else { return nil }
+                    return frame.minY.rounded()...max(frame.minY.rounded(), frame.maxY.rounded())
+                } action: { edges in
+                    moved(edges)
+                }
         } else {
             content
         }
@@ -958,6 +978,20 @@ struct ScrollMotionProbe: UIViewRepresentable {
             motion.isMoving = { [weak scrollView] in
                 guard let scrollView else { return false }
                 return scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+            }
+            // Poppin (2026-12-12): iOS 17 holds the list by a row when rows join
+            // (`ChatChannelViewModel.holdPlaceByHand`). It asks here where the list's
+            // area lies in the scroll view's own space, and moves the offset through this.
+            if ChatChannelViewModel.holdsPlaceByHand {
+                motion.area = { [weak scrollView] in
+                    guard let scrollView else { return nil }
+                    let inset = scrollView.adjustedContentInset
+                    let end = scrollView.bounds.height - inset.bottom
+                    return end > inset.top ? inset.top...end : nil
+                }
+                motion.shift = { [weak scrollView] points in
+                    scrollView?.contentOffset.y += points
+                }
             }
         }
     }
