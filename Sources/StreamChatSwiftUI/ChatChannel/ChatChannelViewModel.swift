@@ -104,6 +104,31 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// and how near counts as there: far less than a row, more than the list's rounding.
     private var unreadOpeningRowOff: CGFloat = .greatestFiniteMagnitude
     private static let unreadOpeningStandsWithin: CGFloat = 8
+    /// Poppin (2026-12-13): how far under the list's top edge the row's place is, as the row
+    /// last told it with its height (`MessageListView.unreadOpeningRowPlace`): the room of
+    /// what does not open the row, where the end of what the viewer has read shows.
+    public private(set) var unreadOpeningRowPeek: CGFloat = 0
+    /// Where the row's lower edge stood when it last told, in the list's own space.
+    private var unreadOpeningRowFoot: CGFloat = 0
+    /// The row a chat has opened at, kept once the opening has ended until the viewer takes
+    /// the list (a finger on it, a jump to another message, the keyboard), with the lower
+    /// edge it stands on
+    /// (`followUnreadOpeningRow`). The list reads it: that row goes on telling its place.
+    public private(set) var unreadOpeningRestRow: MessageId?
+    private var unreadOpeningRestFoot: CGFloat = 0
+    /// How far the row's lower edge may lie from where it stood and still count as there:
+    /// the list's rounding, far less than any scroll.
+    private static let unreadOpeningRestsWithin: CGFloat = 2
+    /// How often that row has told its place since the opening ended, and whether a look at
+    /// where it comes to rest is due (`takeListBackOnceRowRests`). A row that has told
+    /// nothing for `unreadOpeningRestsAfter` rests: on its way through a joining page's
+    /// animated change a row stood still for 0.32 seconds at most (walks of 2026-12-13).
+    private var unreadOpeningRestTold = 0
+    private var unreadOpeningRestWatched = false
+    private static let unreadOpeningRestsAfter: TimeInterval = 0.5
+    /// How many times the list has been taken to the row again after the opening had ended
+    /// (`followUnreadOpeningRow`): a limit armed in an earlier round ends nothing.
+    private var unreadOpeningRound = 0
     /// From this many unread messages on, the rows wait unseen for their first position: that
     /// many seldom fit on one screen, so the list would show its newest messages and jump.
     private static let unreadOpeningHidesRowsFrom = 8
@@ -147,6 +172,8 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             // own from here on (`HeldRow.namedByList`).
             if scrolledId != nil {
                 heldRow.namedByList = false
+                // Poppin (2026-12-13): a jump takes the list from the row a chat opened at.
+                unreadOpeningRestRow = nil
             }
         }
     }
@@ -1718,10 +1745,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func armUnreadOpeningLimit() {
         guard listIsUp, unreadOpening != .none else { return }
         let state = unreadOpening
+        let round = unreadOpeningRound
         let placeLimit = unreadOpeningHoldsRows ? Self.unreadOpeningHeldPlaceLimit : Self.unreadOpeningPlaceLimit
         let limit = state == .placed ? placeLimit : Self.unreadOpeningWaitLimit
         DispatchQueue.main.asyncAfter(deadline: .now() + limit) { [weak self] in
-            guard let self, self.unreadOpening == state else { return }
+            guard let self, self.unreadOpening == state, self.unreadOpeningRound == round else { return }
             self.endUnreadOpening()
         }
     }
@@ -1739,10 +1767,30 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// row that is not laid out tells nothing: the list is sent to it again until the limit.
     /// Until 2026-12-05 the opening ended 0.15 seconds after the row's first height and
     /// nothing checked where the row stood by then.
-    public func unreadOpeningRowMeasured(_ height: CGFloat, off: CGFloat) {
-        guard unreadOpening == .placed, height > 0 else { return }
+    ///
+    /// `foot` is where the row's lower edge lies in the list's own space, `peek` how far
+    /// under the list's top edge the row's place is. Once the opening has ended the row goes
+    /// on telling until the viewer takes the list (`followUnreadOpeningRow`).
+    public func unreadOpeningRowMeasured(_ height: CGFloat, off: CGFloat, foot: CGFloat, peek: CGFloat) {
+        guard height > 0 else { return }
+        guard unreadOpening == .placed else {
+            if unreadOpening == .none {
+                followUnreadOpeningRow(height, off: off, foot: foot, peek: peek)
+            }
+            return
+        }
+        guard unreadOpeningRound == 0 || listMotion.isMoving?() != true else {
+            // A finger came onto the list while it was taken to the row again: the list is
+            // the viewer's. In the next turn: this is called from the list's own update.
+            DispatchQueue.main.async { [weak self] in
+                self?.endUnreadOpening()
+            }
+            return
+        }
         unreadOpeningRowHeight = height
+        unreadOpeningRowPeek = peek
         unreadOpeningRowOff = off
+        unreadOpeningRowFoot = foot
         guard unreadOpeningRowIsAtItsPlace, !unreadOpeningRowStands else { return }
         unreadOpeningRowStands = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
@@ -1753,7 +1801,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                 self.unreadOpeningRowStands = false
                 return
             }
-            self.endUnreadOpening()
+            self.endUnreadOpening(rowStands: true)
         }
     }
 
@@ -1761,11 +1809,105 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         unreadOpeningRowOff <= Self.unreadOpeningStandsWithin
     }
 
-    private func endUnreadOpening() {
+    /// Poppin (2026-12-13): a chat stands where it opened until the viewer takes its list, and
+    /// for that long its row keeps its place: the opening takes the list to the row once more
+    /// (its rows show, so with the short limit) when the row tells that it lies over its
+    /// place, in two cases. At its place or under it, the row says where it stands.
+    /// The viewer takes the list with a finger on it, with a jump or with the keyboard.
+    ///
+    /// Its place has moved down from under it: the row's lower edge still lies where it stood.
+    /// A top bar that comes in after the opening has ended pushes the list's top edge down
+    /// over the row. The pinned bar is read from the server once the screen shows, and in 3
+    /// of 11 cold opens filmed 2026-12-12 it landed after the row had been placed: the first
+    /// unread message stood 47.67 points too high (the bar's 52 less the 4.33 the list keeps
+    /// under the header), its sender's name under the bar. Answered at once.
+    ///
+    /// The row itself has been moved, by no finger: the page before the row joins once the
+    /// opening has ended, and the list can come out of that change with the row 9 to 43
+    /// points over its place (2 of 6 cold opens of a chat with no pinned bar, 2026-12-13).
+    /// The change is animated and the row tells every place it passes through, so only where
+    /// it comes to rest counts (`takeListBackOnceRowRests`).
+    private func followUnreadOpeningRow(_ height: CGFloat, off: CGFloat, foot: CGFloat, peek: CGFloat) {
+        guard let row = unreadOpeningRestRow else { return }
+        guard listMotion.isMoving?() != true else {
+            // A finger moves the list: it is the viewer's from here.
+            unreadOpeningRestRow = nil
+            return
+        }
+        unreadOpeningRowHeight = height
+        unreadOpeningRowPeek = peek
+        unreadOpeningRowOff = off
+        unreadOpeningRowFoot = foot
+        unreadOpeningRestTold += 1
+        guard !unreadOpeningRowIsAtItsPlace else {
+            unreadOpeningRestFoot = foot
+            return
+        }
+        if abs(foot - unreadOpeningRestFoot) <= Self.unreadOpeningRestsWithin {
+            // In the next turn: this is called from the list's own update, where nothing may
+            // be published.
+            DispatchQueue.main.async { [weak self] in
+                self?.takeListBack(to: row)
+            }
+        } else if !unreadOpeningRestWatched {
+            unreadOpeningRestWatched = true
+            takeListBackOnceRowRests(row)
+        }
+    }
+
+    /// The row has told that it lies over its place, away from where it stood. When it has
+    /// told nothing more for `unreadOpeningRestsAfter` it rests there, and the list is taken
+    /// to it. While it still tells it is on its way, mostly back to its place by itself: the
+    /// next look comes as much later.
+    private func takeListBackOnceRowRests(_ row: MessageId) {
+        let told = unreadOpeningRestTold
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.unreadOpeningRestsAfter) { [weak self] in
+            guard let self else { return }
+            guard self.unreadOpeningRestRow == row, self.unreadOpening == .none,
+                  !self.unreadOpeningRowIsAtItsPlace else {
+                self.unreadOpeningRestWatched = false
+                return
+            }
+            guard self.unreadOpeningRestTold == told else {
+                self.takeListBackOnceRowRests(row)
+                return
+            }
+            self.unreadOpeningRestWatched = false
+            self.takeListBack(to: row)
+        }
+    }
+
+    /// One more round of the opening, for the row the chat opened at.
+    private func takeListBack(to row: MessageId) {
+        guard unreadOpeningRestRow == row, unreadOpening == .none, listIsUp,
+              listMotion.isMoving?() != true, messages.contains(where: { $0.id == row }) else { return }
+        unreadOpeningRestRow = nil
+        unreadOpeningRound += 1
+        unreadOpeningRowStands = false
+        unreadOpening = .placed
+        refreshPlaceKeeping()
+        unreadOpeningTarget = row
+        armUnreadOpeningLimit()
+    }
+
+    /// The keyboard comes up: the viewer writes, and the list is theirs from here. Its rows
+    /// move with the keyboard as before, and the opening does not take them back.
+    public func letGoOfUnreadOpeningRow() {
+        unreadOpeningRestRow = nil
+    }
+
+    /// `rowStands`: the opening ends because its row stands at its place, not because a limit
+    /// has passed or nothing is unread after all. Only then is the row followed from here on
+    /// (`followUnreadOpeningRow`).
+    private func endUnreadOpening(rowStands: Bool = false) {
         // Poppin: from here on the list keeps its place by itself while newer pages join.
         defer { refreshPlaceKeeping() }
         guard unreadOpening != .none else { return }
         unreadOpening = .none
+        // Set before the target goes: the list draws again on that change, and the row that
+        // is followed from here goes on telling its place.
+        unreadOpeningRestRow = rowStands ? unreadOpeningTarget : nil
+        unreadOpeningRestFoot = unreadOpeningRowFoot
         if unreadOpeningTarget != nil {
             unreadOpeningTarget = nil
         }

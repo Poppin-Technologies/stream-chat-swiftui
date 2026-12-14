@@ -321,15 +321,23 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                           // Poppin: the row a chat opens at tells its height and how far its top
                           // stands from its place, so the list can place it to the point and the
                           // opening ends when it stands there (`openAtUnread`,
-                          // `ChatChannelViewModel.unreadOpeningRowMeasured`).
+                          // `ChatChannelViewModel.unreadOpeningRowMeasured`). Once the opening
+                          // has ended the row goes on telling until the viewer takes the list
+                          // (`unreadOpeningRestRow`): a bar that comes in over the list then
+                          // takes the row down with it.
                           .background(
-                            message.id == viewModel.unreadOpeningTarget ?
+                            message.id == viewModel.unreadOpeningTarget || message.id == viewModel.unreadOpeningRestRow ?
                             GeometryReader { proxy in
                               Color.clear.preference(
                                 key: UnreadOpeningRowPlaceKey.self,
-                                value: UnreadOpeningRowPlace(
+                                value: unreadOpeningRowPlace(
+                                  of: message,
                                   height: proxy.size.height,
-                                  off: (proxy.frame(in: .named(scrollAreaId)).maxY - sight.upperBound).rounded()
+                                  frame: proxy.frame(in: .named(scrollAreaId)),
+                                  sight: sight,
+                                  topPadding: messageDate != nil ?
+                                    offsetForDateIndicator(showsLastInGroupInfo: showsLastInGroupInfo, showUnreadSeparator: showUnreadSeparator) :
+                                    additionalTopPadding(showsLastInGroupInfo: showsLastInGroupInfo, showUnreadSeparator: showUnreadSeparator)
                                 )
                               )
                             }
@@ -435,7 +443,7 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 }
                 .onPreferenceChange(UnreadOpeningRowPlaceKey.self) { place in
                     guard place.height > 0 else { return }
-                    viewModel.unreadOpeningRowMeasured(place.height, off: place.off)
+                    viewModel.unreadOpeningRowMeasured(place.height, off: place.off, foot: place.foot, peek: place.peek)
                     // Again after every report: until the row stands at its place the opening
                     // goes on, and the list is sent there again.
                     openAtUnread(viewModel.unreadOpeningTarget, in: scrollView, viewHeight: geo.size.height + bottomInset)
@@ -524,6 +532,13 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
           print(messages.first?.text)
         }
 
+        // Poppin: the keyboard comes up, so the viewer writes: the opening lets go of the row
+        // it kept in place, before the keyboard moves the rows (`unreadOpeningRestRow`).
+        .onReceive(keyboardWillChangePublisher) { visible in
+            if visible {
+                viewModel.letGoOfUnreadOpeningRow()
+            }
+        }
         .onReceive(keyboardDidChangePublisher) { visible in
             if currentDateString != nil {
                 pendingKeyboardUpdate = visible
@@ -570,11 +585,12 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     /// when that point is 1 - inset / (the screen's height - the row's height). The row tells
     /// its height once it is laid out (`UnreadOpeningRowHeightKey`, kept by the view model);
     /// until then the list goes near. A chat whose unread messages all fit on the screen does
-    /// not move.
+    /// not move. A row that opens with less than a time header and its sender's name has its
+    /// place lower by what is missing (`unreadOpeningRowPlace`).
     private func openAtUnread(_ target: MessageId?, in scrollView: ScrollViewProxy, viewHeight: CGFloat) {
         guard let target, let row = viewModel.messages.first(where: { $0.id == target }) else { return }
         let rowId = row.messageId
-        let inset = messageListTopInset
+        let topInset = messageListTopInset
         let viewModel = self.viewModel
         // One beat at a time: a later call has newer numbers and takes over.
         let beat = unreadOpeningBeat
@@ -583,6 +599,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         func go() {
             // Only while the chat still opens: afterwards the list is the viewer's.
             guard viewModel.unreadOpeningTarget == target, beat.turn == turn else { return }
+            // The row's own word, told with its height: both change when an older page joins.
+            let inset = topInset + viewModel.unreadOpeningRowPeek
             let room = max(1, viewHeight - viewModel.unreadOpeningRowHeight)
             scrollView.scrollTo(rowId, anchor: UnitPoint(x: 0.5, y: 1 - min(0.5, inset / room)))
             // Again on a steady beat until the opening ends (the row stands at its place, or
@@ -740,16 +758,62 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
         for message: ChatMessage,
         channel: ChatChannel
     ) -> Bool {
-        // Poppin: the line an unsent message leaves is nobody's bubble. It names its sender
-        // itself, so no name stands over it and no room is kept for one.
-        guard channel.memberCount > 2
-            && !message.isSentByCurrentUser
-            && !message.isUnsent
-            && (lastInGroupHeaderSize > 0) else {
+        guard takesSenderName(message, channel: channel) else {
             return false
         }
         let groupInfo = messagesGroupingInfo[message.id] ?? []
         return groupInfo.contains(lastMessageKey) == true
+    }
+
+    /// Poppin (2026-12-13): a sender's name stands over this message when it is the first of
+    /// a run (`showsLastInGroupInfo`): in a chat of more than two, over someone else's bubble.
+    private func takesSenderName(_ message: ChatMessage, channel: ChatChannel) -> Bool {
+        // Poppin: the line an unsent message leaves is nobody's bubble. It names its sender
+        // itself, so no name stands over it and no room is kept for one.
+        channel.memberCount > 2
+            && !message.isSentByCurrentUser
+            && !message.isUnsent
+            && (lastInGroupHeaderSize > 0)
+    }
+
+    /// Poppin (2026-12-13): the room a time header takes over a row, with its gap: a row of
+    /// 94 points stood 62 high without it at the standard text size.
+    private var timeHeaderRoom: CGFloat { 32 }
+
+    /// Poppin (2026-12-13): what the row a chat opens at tells of itself (`openAtUnread`,
+    /// `ChatChannelViewModel.unreadOpeningRowMeasured`).
+    ///
+    /// Its place: the row's bubble rests at one height under the list's top edge, the room of
+    /// a time header and, where the chat names its senders, of a sender's name. A row that
+    /// opens with less has its place lower by what is missing (`peek`), and the end of what
+    /// the viewer has read shows there.
+    ///
+    /// Why: the page that brings a chat's first unread message begins at that message, so the
+    /// row is the oldest loaded one. It carries the time header every oldest row has
+    /// (`ChatChannelViewModel.setupDateMessages`) and its sender's name. The page before it
+    /// is asked for as the row is laid out. Mostly it lands after the opening has ended: the
+    /// header leaves, and the name with it when the message before is the same sender's, the
+    /// row's top sinks by their room and the last read message shows there (7 of 11 cold
+    /// opens filmed 2026-12-12). When that page landed first (1 of 11) the row was placed as
+    /// it then was, its top at the list's edge: the first unread message stood 32 points
+    /// higher, its sender's name right under the bar over the list, and 50 where it had no
+    /// name left.
+    private func unreadOpeningRowPlace(
+        of message: ChatMessage,
+        height: CGFloat,
+        frame: CGRect,
+        sight: ClosedRange<CGFloat>,
+        topPadding: CGFloat
+    ) -> UnreadOpeningRowPlace {
+        let whole = timeHeaderRoom + (takesSenderName(message, channel: channel) ? lastInGroupHeaderSize : 0)
+        let opensWith = (viewModel.messageWithDates[message.id] != nil ? timeHeaderRoom : 0) + topPadding
+        let peek = max(0, whole - opensWith)
+        return UnreadOpeningRowPlace(
+            height: height,
+            off: (frame.maxY - sight.upperBound + peek).rounded(),
+            peek: peek,
+            foot: frame.minY.rounded()
+        )
     }
 
     /// Poppin: what a row shows of the reply threads: "N Replies" under it, the thread line
@@ -1065,8 +1129,14 @@ private final class UnreadOpeningBeat {
 private struct UnreadOpeningRowPlace: Equatable {
     var height: CGFloat = 0
     /// How far the row's top stands over (+) or under (-) its place, in whole points. Its
-    /// place is the lower edge of the chat's header, the top of `MessageListView.rowSight`.
+    /// place is the lower edge of the chat's header, the top of `MessageListView.rowSight`,
+    /// or under it by `peek`.
     var off: CGFloat = 0
+    /// How far under that edge the row's place is (`MessageListView.unreadOpeningRowPlace`).
+    var peek: CGFloat = 0
+    /// Where the row's lower edge lies in the list's own space, in whole points. It moves
+    /// only when the list is moved (`ChatChannelViewModel.followUnreadOpeningRow`).
+    var foot: CGFloat = 0
 }
 
 private struct UnreadOpeningRowPlaceKey: PreferenceKey {
