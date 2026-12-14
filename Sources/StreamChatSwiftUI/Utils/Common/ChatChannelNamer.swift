@@ -98,13 +98,38 @@ private func unnamedGroupName(
     maxMemberNames: Int,
     separator: String
 ) -> String? {
-    let names = channel.lastActiveMembers
-        .filter { $0.id != currentUserId }
-        .compactMap { $0.extraData["displayName"]?.stringValue ?? $0.name }
-        .filter { !$0.isEmpty }
-        .sorted()
+    unnamedGroupTitle(
+        names: channel.lastActiveMembers
+            .filter { $0.id != currentUserId }
+            .compactMap { $0.extraData["displayName"]?.stringValue ?? $0.name },
+        others: channel.memberCount - 1,
+        maxMemberNames: maxMemberNames,
+        separator: separator
+    )
+}
+
+/// The wording of a nameless group's title, from the names in hand and how many other people
+/// the group holds: "Leia", "Leia and Luke", "Leia, Luke and 3 more". `nil` without a name.
+///
+/// One wording for a chat (`DefaultChatChannelNamer`) and for a group the viewer is not in yet
+/// (Poppin 2026-12-14: a group link's join sheet and card), which has the few names its link
+/// carries and the group's count.
+///
+/// - Parameters:
+///   - names: The other people's names in hand, in any order. Empty ones are left out.
+///   - others: How many other people the group holds. With fewer names than that the rest
+///     reads "and N more".
+///   - maxMemberNames: How many names are written out, `DefaultChatChannelNamer`'s default.
+///   - separator: What stands between two names, `DefaultChatChannelNamer`'s default.
+public func unnamedGroupTitle(
+    names: [String],
+    others: Int,
+    maxMemberNames: Int = 2,
+    separator: String = ","
+) -> String? {
+    let names = names.filter { !$0.isEmpty }.sorted()
     guard !names.isEmpty else { return nil }
-    let others = max(names.count, channel.memberCount - 1)
+    let others = max(names.count, others)
     if others == 1 {
         return names[0]
     }
