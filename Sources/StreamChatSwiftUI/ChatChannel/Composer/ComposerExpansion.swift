@@ -24,6 +24,11 @@ public enum ComposerExpansion {
     /// 0.1 s sooner. An interpolating spring of mass 3, stiffness 1000, damping 500 (the numbers
     /// passed around as the keyboard's) gave a rise in two sweeps with a stop between them.
     public static let motion: Animation = .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.35)
+
+    /// The room the card keeps around its words on top of the field's own: 1 pt over them and on
+    /// both sides (Jackie 2026-12-13: the cursor stood very close to the card's round corner).
+    /// The bars the app draws itself read the same number for their card.
+    public static let wordsInset: CGFloat = 1
 }
 
 private struct ComposerExpandedKey: EnvironmentKey {
