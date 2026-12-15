@@ -25,10 +25,12 @@ public enum ComposerExpansion {
     /// passed around as the keyboard's) gave a rise in two sweeps with a stop between them.
     public static let motion: Animation = .timingCurve(0.215, 0.61, 0.355, 1, duration: 0.35)
 
-    /// The room the card keeps around its words on top of the field's own: 1 pt over them and on
-    /// both sides (Jackie 2026-12-13: the cursor stood very close to the card's round corner).
-    /// The bars the app draws itself read the same number for their card.
-    public static let wordsInset: CGFloat = 1
+    /// The room the card keeps around its words on top of the field's own, over them and on both
+    /// sides: 4 pt (Jackie 2026-12-14: "add some more padding so blue cursor not so close to the
+    /// corner just a tiny bit space and make sure it uniform all 4 corner"; 1 pt since
+    /// 2026-12-13). The bars the app draws itself read the same number for their card, and the
+    /// app moves the glyphs of the card's second row to match (`ChatChrome.cardPlusShift`).
+    public static let wordsInset: CGFloat = 4
 }
 
 private struct ComposerExpandedKey: EnvironmentKey {

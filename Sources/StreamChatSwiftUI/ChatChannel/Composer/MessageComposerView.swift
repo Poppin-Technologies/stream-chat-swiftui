@@ -571,7 +571,7 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
       // Screenshots, and Invisible Ink since 2026-11-22), which stand beside the send arrow
       // while the draft holds a photo. In the card they stand under the words.
       .padding(.trailing, expanded ? ComposerExpansion.wordsInset : viewModel.choiceButtonsRoom)
-      // Poppin (2026-12-13): the card keeps 1 pt more around its words, so the cursor stands
+      // Poppin (2026-12-13): the card keeps more room around its words, so the cursor stands
       // clear of the round corner (ComposerExpansion.wordsInset). Only the words move.
       .padding(.top, expanded ? ComposerExpansion.wordsInset : 0)
       .padding(.leading, expanded ? ComposerExpansion.wordsInset : 0)
