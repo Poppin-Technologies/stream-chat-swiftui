@@ -168,9 +168,27 @@ public struct ReplyAnchorKey: PreferenceKey {
 public extension View {
     /// Tells the row's `ReplyThreadLine` where this piece is; nil reports nothing (a face
     /// that is laid out but not shown).
+    ///
+    /// Poppin (2026-12-14): the place is told by a clear view behind the piece, and that view is
+    /// there only while a role is given. As a modifier on the piece itself every bubble and every
+    /// face kept an anchor, in rows that draw no line too, and a row's anchors are worked out
+    /// again on every frame the row moves: the line's reader then ran for every row on screen on
+    /// every frame of a scroll (3.7 % of the main thread's work during flings, samples of
+    /// 2026-12-14). A row that draws no line gives nil (`MessageContainerView`), so its reader
+    /// hears nothing. The piece keeps its own identity whether a role is given or not.
     func replyAnchor(_ role: ReplyAnchorRole?) -> some View {
-        anchorPreference(key: ReplyAnchorKey.self, value: .bounds) { anchor in
-            role.map { [$0: anchor] } ?? [:]
+        background(role.map { ReplyAnchorMark(role: $0) })
+    }
+}
+
+/// The clear view behind a piece of a row that tells the piece's place (`replyAnchor`). It has the
+/// piece's bounds, and a clear colour takes no touch.
+private struct ReplyAnchorMark: View {
+    let role: ReplyAnchorRole
+
+    var body: some View {
+        Color.clear.anchorPreference(key: ReplyAnchorKey.self, value: .bounds) { anchor in
+            [role: anchor]
         }
     }
 }

@@ -39,6 +39,8 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     @State private var computeFrame = false
     @State private var offsetX: CGFloat = 0
     @State private var offsetYAvatar: CGFloat = 0
+    /// Poppin (2026-12-14): true from the first time this row's time has shown (`offsetDateView`).
+    @State private var timeLabelMounted = false
 
     private let replyThreshold: CGFloat = 60
     private let paddingValue: CGFloat = 8
@@ -87,17 +89,27 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     /// screen's. It comes in from beyond the edge with the slide and is not drawn at rest. The
     /// bubble it hangs on may itself be moving (the viewer's own, or a swipe to reply), so its
     /// place is worked out from the screen's edge, not from the bubble.
+    ///
+    /// Poppin (2026-12-14): the time is made when the list is first slid aside under this row, and
+    /// kept from then on, so it leaves and comes back with the slide as before. Until that day every
+    /// row carried it from the moment it was made (a text, a date formatter and a reader of the
+    /// row's place on the screen) and drew it unseen, beyond the screen's edge: part of what a row
+    /// costs as it scrolls in, for a slide most scrolls never make.
+    @ViewBuilder
     var offsetDateView: some View {
-      GeometryReader { proxy in
-        let f = proxy.frame(in: .global)
-        let slid = max(min(optionalOffset, 0), -TimeSlide.reach)
-        let centerX = UIScreen.main.bounds.maxX - TimeSlide.margin - TimeSlide.labelWidth / 2 + TimeSlide.reach + slid
-        MessageDateView(message: message)
-          .frame(width: TimeSlide.labelWidth, alignment: .trailing)
-          .opacity(slid < 0 ? 1 : 0)
-          .position(x: centerX - f.minX, y: f.midY - f.minY)
+      if optionalOffset < 0 || timeLabelMounted {
+        GeometryReader { proxy in
+          let f = proxy.frame(in: .global)
+          let slid = max(min(optionalOffset, 0), -TimeSlide.reach)
+          let centerX = UIScreen.main.bounds.maxX - TimeSlide.margin - TimeSlide.labelWidth / 2 + TimeSlide.reach + slid
+          MessageDateView(message: message)
+            .frame(width: TimeSlide.labelWidth, alignment: .trailing)
+            .opacity(slid < 0 ? 1 : 0)
+            .position(x: centerX - f.minX, y: f.midY - f.minY)
+        }
+        .allowsHitTesting(false)
+        .onAppear { timeLabelMounted = true }
       }
-      .allowsHitTesting(false)
     }
 
     /// Poppin (2026-12-04): how far the list's slide that shows the times moves this row. The
@@ -177,7 +189,8 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                         .offset(y: bottomReactionsShown ? offsetYAvatar : 0)
                         .animation(nil)
                         // Poppin: a face that is laid out but not shown does not stop the thread line.
-                        .replyAnchor(showsAllInfo || factory.isFirst(message: message) ? .replyFace : nil)
+                        // In a row that draws no line no place is told at all (`replyAnchor`).
+                        .replyAnchor(drawsThreadLine && (showsAllInfo || factory.isFirst(message: message)) ? .replyFace : nil)
                     }
                 }
 
@@ -388,14 +401,20 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
 
     // Same extraction as `reactionAndFailureOverlay` above: the type-checker timed out on this
     // `.background(GeometryReader { ... })` once it followed the preceding overlay chain inline.
+    //
+    // Poppin (2026-12-14): the bubble's place on the screen is read when a touch asks for it
+    // (`handleGestureForMessage` sets `computeFrame` and reads `frame` a tenth of a second later),
+    // not kept by every row: the reader is there only for that tenth of a second and tells the
+    // place as it comes in. Until that day every bubble carried the reader all the time.
+    @ViewBuilder
     private var frameTrackingBackground: some View {
-        GeometryReader { proxy in
-            Rectangle().fill(Color.clear)
-                .onChange(of: computeFrame, perform: { _ in
-                    DispatchQueue.main.async {
+        if computeFrame {
+            GeometryReader { proxy in
+                Color.clear
+                    .onAppear {
                         frame = proxy.frame(in: .global)
                     }
-                })
+            }
         }
     }
 
@@ -417,7 +436,13 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         .background(frameTrackingBackground)
         .background(replySwipeRegion)
         // Poppin: the thread line starts, stops or turns at this bubble (ReplyThreadLine).
-        .replyAnchor(.bubble)
+        .replyAnchor(drawsThreadLine ? .bubble : nil)
+    }
+
+    /// Poppin (2026-12-14): the list draws a thread line over this row (`ReplyRowLineModifier` gets
+    /// the same `ReplyRowInfo.line`). Only then do the bubble and the face tell their places.
+    private var drawsThreadLine: Bool {
+        replyRowInfo.line != nil
     }
 
     // Poppin: the bubble owns a right swipe that starts on it (swipe to reply, below); see
