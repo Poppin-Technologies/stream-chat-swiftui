@@ -41,7 +41,6 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     var onLongPress: (MessageDisplayInfo) -> Void
     var onJumpToMessage: ((String) -> Bool)?
     
-    @State private var width: CGFloat?
     @State private var keyboardShown = false
     @State private var pendingKeyboardUpdate: Bool?
     @State private var scrollDirection = ScrollDirection.up
@@ -210,7 +209,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                             factory.makeMessageContainerView(
                               channel: channel,
                               message: message,
-                              width: width,
+                              // Poppin (2026-12-15): known on the first pass. It used to come back from a
+                              // probe behind the rows, so every row was laid out twice: first as if the
+                              // list had no width, then again.
+                              width: geo.size.width,
                               showsAllInfo: showsAllData(for: message),
                               isInThread: isMessageThread,
                               scrolledId: $scrolledId,
@@ -359,18 +361,16 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                     // Poppin: finds the scroll view that draws these rows, so rows that join
                     // under the screen can wait until the list rests (`ChatChannelViewModel.listMotion`).
                     .background(ScrollMotionProbe(motion: viewModel.listMotion).frame(width: 0, height: 0).allowsHitTesting(false))
-                    // Poppin: the scroll offset and width probe rides BEHIND the rows. As a child of the
+                    // Poppin: the scroll offset probe rides BEHIND the rows. As a child of the
                     // scroll view it was a row of its own: 10pt (a GeometryReader's size when nothing
                     // proposes one) plus the stack's 8pt spacing, so every chat kept 18pt of empty room
                     // between its newest message and the bar (Jackie 2026-11-20, "a big gap between the
-                    // keyboard and the messages at the bottom"). Same frame, same two values.
+                    // keyboard and the messages at the bottom"). Same frame, same value.
                     .background(
                         GeometryReader { proxy in
                             let frame = proxy.frame(in: .named(scrollAreaId))
                             let offset = frame.minY
-                            let width = frame.width
                             Color.clear.preference(key: ScrollViewOffsetPreferenceKey.self, value: offset)
-                            Color.clear.preference(key: WidthPreferenceKey.self, value: width)
                         }
                     )
                 }
@@ -390,11 +390,6 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                 // nothing else, and SwiftUI sees it change (`ChatChannelViewModel.HeldRow`).
                 .modifier(ScrollPositionModifier(heldRow: viewModel.heldRow, keepsPlace: viewModel.keepsPlaceWhilePaging, anchor: positionAnchor))
                 .coordinateSpace(name: scrollAreaId)
-                .onPreferenceChange(WidthPreferenceKey.self) { value in
-                    if let value = value, value != width {
-                        self.width = value
-                    }
-                }
                 .onPreferenceChange(ScrollViewOffsetPreferenceKey.self) { value in
                     DispatchQueue.main.async {
                         let offsetValue = value ?? 0
