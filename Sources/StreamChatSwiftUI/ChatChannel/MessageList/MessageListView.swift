@@ -43,6 +43,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     
     @State private var keyboardShown = false
     @State private var pendingKeyboardUpdate: Bool?
+    /// Poppin (2026-12-15): how often the list was scrolled toward older messages while the keyboard stood.
+    @State private var keyboardScroll = KeyboardScrollAllowance()
     @State private var scrollDirection = ScrollDirection.up
     @State private var newMessagesStartId: String?
     @State private var offsetX: CGFloat = 0.0
@@ -378,7 +380,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                   Group {
                     if #available(iOS 16.0, *) {
                       view
-                        .scrollDismissesKeyboard(.immediately)
+                        // Poppin (2026-12-15): a first scroll leaves the keyboard up (the rule is below).
+                        .scrollDismissesKeyboard(.never)
                     } else {
                       view
                     }
@@ -408,9 +411,16 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                         if scrollButtonShown != showScrollToLatestButton {
                             showScrollToLatestButton = scrollButtonShown
                         }
-                        if keyboardShown && diff < -20 {
-                            keyboardShown = false
-                            resignFirstResponder()
+                        // Poppin (2026-12-15): the keyboard stays through a tap and a first scroll,
+                        // and steps down at the third scroll toward older messages (Jackie:
+                        // "after few scroll not immediate").
+                        if keyboardShown {
+                            if keyboardScroll.wentFar(by: diff, at: offsetValue) {
+                                keyboardShown = false
+                                resignFirstResponder()
+                            }
+                        } else {
+                            keyboardScroll.forget()
                         }
                         if offsetValue > 5 {
                             onMessageAppear(0, .down)
@@ -423,6 +433,8 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                     offsetX: $offsetX,
                     minimumDistance: messageListConfig.messageDisplayOptions.minimumSwipeGestureDistance
                 ))
+                // Poppin (2026-12-15): the rows move with the composer's card as it unfolds and folds.
+                .modifier(RowsFollowComposerCard())
                 .flippedUpsideDown()
                 .frame(maxWidth: .infinity)
                 .clipped()
@@ -550,7 +562,7 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             }
         })
         .modifier(factory.makeMessageListContainerModifier())
-        .modifier(HideKeyboardOnTapGesture(shouldAdd: keyboardShown))
+        // Poppin (2026-12-15): a tap on the list leaves the keyboard up, as in Messages.
         .simultaneousGesture(TapGesture().onEnded({ _ in
           NotificationCenter.default.post(Notification(name: .init(rawValue: Constants.photoPickerDropDown)))
         }))

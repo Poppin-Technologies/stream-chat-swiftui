@@ -199,14 +199,16 @@ open class MessageComposerViewModel: ObservableObject {
         settleFieldExpansion()
     }
 
-    /// Grows or folds the field where its state asks for the other shape, in the keyboard's own
-    /// time: the two are one motion.
+    /// Grows or folds the field where its state asks for the other shape. The flip itself is
+    /// plain: the composer animates its own card (`MessageComposerView`), and the keyboard's lift
+    /// stays Apple's. A `withAnimation` here snapped the card open and shut in one frame
+    /// (filmed on iOS 27.2, Poppin 2026-12-15).
     private func settleFieldExpansion() {
         let wanted = utils.composerConfig.expandsOnFocus && (fieldFocused || !text.isEmpty)
         guard wanted != fieldExpanded else { return }
-        withAnimation(ComposerExpansion.motion) {
-            fieldExpanded = wanted
-        }
+        fieldExpanded = wanted
+        // The message list moves its rows with the card (`RowsFollowComposerCard`).
+        ComposerFoldPulse.shared.beat()
     }
 
     @Published public var selectedRangeLocation: Int = 0

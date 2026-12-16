@@ -178,6 +178,9 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
         alignment: .bottom
       )
       .modifier(factory.makeComposerViewModifier())
+      // Poppin (2026-12-15): the card's motion is the composer's own, bar and all. The view model
+      // flips the state plain, so the keyboard's lift stays Apple's and the bar rides the keys.
+      .animation(ComposerExpansion.motion, value: viewModel.fieldExpanded)
       .onChange(of: viewModel.voiceSendRequestCount) { _ in
         // Poppin: the review bar asked to send the pending voice note. An edit in progress would
         // route the send through the text-only edit path, so it is dropped first.

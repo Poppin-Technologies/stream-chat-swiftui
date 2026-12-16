@@ -26,6 +26,18 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
     @State private var messageDisplayInfo: MessageDisplayInfo?
     @State private var keyboardShown = false
     @State private var tabBarAvailable: Bool = false
+    /// Poppin (2026-12-15): the keyboard stands still and whole (not on its way up or down).
+    @State private var keyboardStands = false
+    /// Poppin (2026-12-15): a message's menu closed and keeps its blurred picture until the
+    /// keyboard it took stands again.
+    @State private var menuWaitsForKeyboard = false
+
+    private func closeMenuThatWaited() {
+        guard menuWaitsForKeyboard else { return }
+        menuWaitsForKeyboard = false
+        viewModel.reactionsShown = false
+        messageDisplayInfo = nil
+    }
 
     private var factory: Factory
 
@@ -64,7 +76,9 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                   // whole page lies blurred behind the held message, as in Apple Messages (the
                   // menu's backdrop is a picture of the whole window, this header in it). It used
                   // to stay sharp over the blur, and its back button took taps under the menu.
-                  .opacity(viewModel.reactionsShown ? 0 : 1)
+                  // Poppin (2026-12-15): while the menu waits for the keyboard the header is back
+                  // already, at once, under the menu's picture: nothing blinks when the picture goes.
+                  .opacity(viewModel.reactionsShown && !menuWaitsForKeyboard ? 0 : 1)
                   .allowsHitTesting(!viewModel.reactionsShown)
                   .animation(.easeOut(duration: 0.2), value: viewModel.reactionsShown)
                   .zIndex(99)
@@ -98,6 +112,13 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
         .navigationBarTitleDisplayMode(factory.navigationBarDisplayMode())
         .onReceive(keyboardWillChangePublisher, perform: { visible in
             keyboardShown = visible
+            keyboardStands = false
+        })
+        .onReceive(keyboardDidChangePublisher, perform: { visible in
+            keyboardStands = visible
+            if visible {
+                closeMenuThatWaited()
+            }
         })
         .onAppear {
             viewModel.onViewAppear()
@@ -222,11 +243,20 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
                     currentSnapshot: viewModel.currentSnapshot!,
                     messageDisplayInfo: messageDisplayInfo!,
                     onBackgroundTap: {
-                        viewModel.reactionsShown = false
-                        if messageDisplayInfo?.keyboardWasShown == true {
+                        // Poppin (2026-12-15): the keyboard is on its way back (the menu asked for
+                        // it as it left). The menu's blurred picture stays until the keyboard
+                        // stands, so the page's drop and rise are never seen (Jackie: "keyboard
+                        // pop up and down no smooth"). 0.7 s at most, should no keyboard come.
+                        if messageDisplayInfo?.keyboardWasShown == true, !keyboardStands {
                             becomeFirstResponder()
+                            menuWaitsForKeyboard = true
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) {
+                                closeMenuThatWaited()
+                            }
+                        } else {
+                            viewModel.reactionsShown = false
+                            messageDisplayInfo = nil
                         }
-                        messageDisplayInfo = nil
                     }, onActionExecuted: { actionInfo in
                         viewModel.messageActionExecuted(actionInfo)
                         messageDisplayInfo = nil

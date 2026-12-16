@@ -271,6 +271,11 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
     }
 
     private func dismissReactionsOverlay(completion: @escaping () -> Void) {
+        // Poppin (2026-12-15): the keyboard this menu took comes back while the menu leaves, so
+        // it stands when the page shows again (ChatChannelView keeps the blur until then).
+        if messageDisplayInfo.keyboardWasShown {
+            becomeFirstResponder()
+        }
         // Poppin (2026-12-09): the way out is shorter than the way in.
         withAnimation(popOutAnimation) {
             willPopOut = true

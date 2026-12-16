@@ -59,3 +59,38 @@ extension EnvironmentValues {
         set { self[ComposerFocusSinkKey.self] = newValue }
     }
 }
+
+/// Poppin (2026-12-15): beats in the very update in which a composer's card unfolds or folds, so
+/// that the message list can move its rows with the card (`RowsFollowComposerCard`): the list
+/// stands outside the composer and cannot read its state. One for the app: a beat that reaches
+/// a list whose composer did not move changes nothing there.
+final class ComposerFoldPulse: ObservableObject {
+    static let shared = ComposerFoldPulse()
+
+    @Published private(set) var beats = 0
+
+    func beat() {
+        beats &+= 1
+    }
+}
+
+/// Poppin (2026-12-15): the rows of the message list move with the composer's card. The card
+/// animates its fold itself (`MessageComposerView`), and the rows stand outside that: filmed on
+/// iOS 27.2, they jumped the card's second row at the tap, ahead of the card. Only an
+/// update that carries no animation of its own takes the card's curve: where the keyboard's
+/// lift comes in the same update the rows keep the keyboard's, and ride it.
+struct RowsFollowComposerCard: ViewModifier {
+    @ObservedObject private var pulse = ComposerFoldPulse.shared
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.transaction(value: pulse.beats) { transaction in
+                if transaction.animation == nil, !transaction.disablesAnimations {
+                    transaction.animation = ComposerExpansion.motion
+                }
+            }
+        } else {
+            content
+        }
+    }
+}
