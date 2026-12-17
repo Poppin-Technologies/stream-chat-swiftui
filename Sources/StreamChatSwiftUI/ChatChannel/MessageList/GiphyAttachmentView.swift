@@ -30,7 +30,7 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
             alignment: message.alignmentInBubble,
             spacing: 0
         ) {
-            if let quotedMessage = utils.messageCachingUtils.quotedMessage(for: message) {
+            if let quotedMessage {
                 factory.makeQuotedMessageView(
                     quotedMessage: quotedMessage,
                     fillAvailableSpace: !message.attachmentCounts.isEmpty,
@@ -90,7 +90,13 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
                 )
             )
         )
-        .frame(maxWidth: width)
+        // Poppin (2026-12-17, Jackie: "theres a big padding on the left"): a GIF on its own is a row as
+        // wide as it, so it stands on the bubbles' edge and its reactions on its own corner. Since GIFs
+        // went to half the width the row kept all of it, and centred them in it.
+        .frame(
+            maxWidth: standsAlone ? shownWidth : width,
+            alignment: message.isSentByCurrentUser ? .trailing : .leading
+        )
         .accessibilityIdentifier("GiphyAttachmentView")
         .fullScreenCover(isPresented: $viewerShown) {
             GalleryView(
@@ -103,6 +109,13 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
 
     /// Poppin (2026-12-11): the width a GIF or a sticker is drawn at, half the bubble's.
     private var shownWidth: CGFloat { width * 0.5 }
+
+    private var quotedMessage: ChatMessage? {
+        utils.messageCachingUtils.quotedMessage(for: message)
+    }
+
+    /// Nothing but the GIF in the row: no quote over it, and no buttons of a draft under it.
+    private var standsAlone: Bool { quotedMessage == nil && giphyActions.isEmpty }
 
     /// Poppin: width over height from the message itself, nil when the wire did not carry them.
     private var giphyAspectRatio: CGFloat? {

@@ -8,8 +8,11 @@ import SwiftUI
 /// View used for displaying zoomable content.
 struct ZoomableScrollView<Content: View>: View {
     let content: Content
+    /// One tap, once it is sure that no second one follows (that is the zoom).
+    let onTap: () -> Void
 
-    init(@ViewBuilder content: () -> Content) {
+    init(onTap: @escaping () -> Void = {}, @ViewBuilder content: () -> Content) {
+        self.onTap = onTap
         self.content = content()
     }
 
@@ -23,6 +26,7 @@ struct ZoomableScrollView<Content: View>: View {
         .onTapGesture(count: 2) {
             doubleTap.send()
         }
+        .onTapGesture(perform: onTap)
     }
 }
 
@@ -45,8 +49,6 @@ private struct ZoomableScrollViewImpl<Content: View>: UIViewControllerRepresenta
     // MARK: - ZoomableScrollViewController
 
     class ZoomableScrollViewController: UIViewController, UIScrollViewDelegate {
-        @Injected(\.colors) var colors
-
         let coordinator: Coordinator
         let scrollView = UIScrollView()
 
@@ -74,10 +76,16 @@ private struct ZoomableScrollViewImpl<Content: View>: UIViewControllerRepresenta
             scrollView.showsHorizontalScrollIndicator = false
             scrollView.showsVerticalScrollIndicator = false
             scrollView.clipsToBounds = false
+            // Poppin (2026-12-17): the page is the whole screen, under the clock and the home bar too.
+            // Neither the scroll view nor the hosted page may step in from them.
+            scrollView.contentInsetAdjustmentBehavior = .never
+            if #available(iOS 16.4, *) {
+                coordinator.hostingController.safeAreaRegions = []
+            }
 
             let hostedView = coordinator.hostingController.view!
             hostedView.translatesAutoresizingMaskIntoConstraints = false
-            hostedView.backgroundColor = colors.background1
+            hostedView.backgroundColor = .black
             scrollView.addSubview(hostedView)
             NSLayoutConstraint.activate([
                 hostedView.leadingAnchor.constraint(equalTo: scrollView.contentLayoutGuide.leadingAnchor),
@@ -123,6 +131,8 @@ private struct ZoomableScrollViewImpl<Content: View>: UIViewControllerRepresenta
             super.viewDidLayoutSubviews()
 
             let hostedContentSize = coordinator.hostingController.sizeThatFits(in: view.bounds.size)
+            // A page that has no room yet has no scale either.
+            guard hostedContentSize.width > 0, hostedContentSize.height > 0 else { return }
             scrollView.minimumZoomScale = min(
                 scrollView.bounds.width / hostedContentSize.width,
                 scrollView.bounds.height / hostedContentSize.height

@@ -8,8 +8,8 @@ import SwiftUI
 /// View used for displaying image attachments in a gallery.
 ///
 /// Poppin (2026-11-21): the look of Messages' photo viewer. Black, "2 of 8" on top with the grid
-/// button and Done, Share bottom left, Reply bottom right, a pull down closes. The grid is the
-/// viewer's second face (`GridPhotosView`), not a sheet on top of it.
+/// button and Done, Share bottom left, Reply bottom right, all over the picture (2026-12-17), a pull
+/// down closes. The grid is the viewer's second face (`GridPhotosView`), not a sheet on top of it.
 public struct GalleryView: View {
 
     @Environment(\.presentationMode) var presentationMode
@@ -38,6 +38,11 @@ public struct GalleryView: View {
     @State private var gridShown: Bool
     /// The grid was opened from the chat ("8 Photos"): its back arrow closes the viewer.
     @State private var gridBackCloses: Bool
+    /// The bars over the picture.
+    @State private var barsShown = true
+    /// The room over the top bar, as it was with the clock showing. On a phone with a home button the
+    /// clock's bar is that room, and it does not come back with the clock while the viewer is up.
+    @State private var topRoom: CGFloat = 0
 
     public init(
         imageAttachments: [ChatMessageImageAttachment],
@@ -124,59 +129,70 @@ public struct GalleryView: View {
         .preferredColorScheme(.dark)
     }
 
+    /// Poppin (2026-12-17, Jackie: "it should show full screen"): the picture has the whole screen and
+    /// the bars lie over it. A tap on the picture takes the bars away and brings them back, so nothing
+    /// covers a tall photo.
     private var viewer: some View {
-        GeometryReader { reader in
-            VStack(spacing: 0) {
-                topBar
-
-                // The pager is never moved or scaled as a whole (law 2026-11-20): the pull down is a
-                // gesture only.
-                TabView(selection: $selected) {
-                    ForEach(0..<sources.count, id: \.self) { index in
-                        let url = sources[index]
-                        ZoomableScrollView {
-                            VStack {
-                                Spacer()
-                                LazyGiphyView(source: url, width: reader.size.width)
-                                  .aspectRatio(contentMode: .fit)
-                                  .frame(width: reader.size.width)
-                                Spacer()
-                            }
-                            .background (
-                              LazyLoadingImage(
-                                  source: url,
-                                  width: reader.size.width,
-                                  height: reader.size.height,
-                                  resize: true,
-                                  shouldSetFrame: false,
-                                  onImageLoaded: { image in
-                                      loadedImages[index] = image
-                                  }
-                              )
-                              .aspectRatio(contentMode: .fit)
-                              .frame(width: reader.size.width)
-                              .opacity(0.015)
-                            )
-                            // Black like the rest of the viewer: the zoom view under the page paints
-                            // the chat's own background.
+        ZStack {
+            // The pager is never moved or scaled as a whole (law 2026-11-20): the pull down is a
+            // gesture only.
+            TabView(selection: $selected) {
+                ForEach(0..<sources.count, id: \.self) { index in
+                    ZoomableScrollView {
+                        barsShown.toggle()
+                    } content: {
+                        GalleryPicture(source: sources[index]) { loadedImages[index] = $0 }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color.black)
-                        }
-                        .tag(index)
+                    }
+                    // The pager lays a page out inside the clock's and the home bar's room, whatever
+                    // the pager itself ignores: each page says it for itself.
+                    .ignoresSafeArea()
+                    .tag(index)
+                }
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .ignoresSafeArea()
+            .background(Color.black)
+            .gesture(
+                DragGesture().onEnded { value in
+                    if value.location.y - value.startLocation.y > 100 {
+                        presentationMode.wrappedValue.dismiss()
                     }
                 }
-                .tabViewStyle(.page(indexDisplayMode: .never))
-                .background(Color.black)
-                .gesture(
-                    DragGesture().onEnded { value in
-                        if value.location.y - value.startLocation.y > 100 {
-                            presentationMode.wrappedValue.dismiss()
-                        }
-                    }
-                )
+            )
 
-                bottomBar
+            GeometryReader { reader in
+                VStack(spacing: 0) {
+                    topBar
+                        .padding(.top, max(topRoom, reader.safeAreaInsets.top))
+                        .background(shade(from: .top))
+                    Spacer(minLength: 0)
+                    bottomBar
+                        .background(shade(from: .bottom))
+                }
+                .ignoresSafeArea(edges: .top)
+                .onAppear { topRoom = max(topRoom, reader.safeAreaInsets.top) }
+                .onChange(of: reader.safeAreaInsets.top) { topRoom = max(topRoom, $0) }
             }
+            .opacity(barsShown ? 1 : 0)
+            .allowsHitTesting(barsShown)
+            .animation(.easeOut(duration: 0.2), value: barsShown)
         }
+        .statusBar(hidden: !barsShown)
+        .onChange(of: barsShown) { shown in GalleryClock.hide(!shown) }
+        .onDisappear { GalleryClock.hide(false) }
+    }
+
+    /// Dark behind a bar, so its buttons read on a white picture too.
+    private func shade(from edge: UnitPoint) -> some View {
+        LinearGradient(
+            colors: [Color.black.opacity(0.6), Color.black.opacity(0)],
+            startPoint: edge,
+            endPoint: edge == .top ? .bottom : .top
+        )
+        .ignoresSafeArea()
+        .allowsHitTesting(false)
     }
 
     private var topBar: some View {
@@ -261,6 +277,51 @@ public struct GalleryView: View {
         return imageAttachments.map { attachment in
             attachment.imageURL
         }
+    }
+}
+
+/// Poppin (2026-12-17): the phone's clock and battery bar, gone with the viewer's bars. The viewer asks
+/// for itself, and an app with a window over every screen answers for that window here.
+public enum GalleryClock {
+    /// `true` while the bars are away.
+    public static var hide: (Bool) -> Void = { _ in }
+}
+
+/// Poppin (2026-12-17): a photo, a GIF or a sticker on its page of the viewer, drawn once: as large as
+/// the page allows at its own shape, and with the pixels it was sent with, so a zoom stays sharp. Until
+/// that day the page drew a copy no sharper than the screen inside a square as wide as the phone (a tall
+/// photo stood 199 of 430 pt wide), and a second, nearly invisible one behind it.
+private struct GalleryPicture: View {
+    let source: URL
+    /// The loaded picture, for Share.
+    let onLoaded: (UIImage) -> Void
+
+    /// What a side may keep in pixels: a camera's 48 megapixel original would take 190 MB.
+    private static let longestSide: CGFloat = 4096
+
+    var body: some View {
+        LazyImage(imageURL: source) { state in
+            if let container = state.imageContainer {
+                NukeImage(container, resizingMode: .aspectFit)
+                    .aspectRatio(container.image.size, contentMode: .fit)
+            } else if state.error != nil {
+                Image(systemName: "photo")
+                    .font(.system(size: 34, weight: .light))
+                    .foregroundColor(Color.white.opacity(0.4))
+            } else {
+                ProgressView()
+                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+            }
+        }
+        .onSuccess { onLoaded($0.image) }
+        .processors([
+            ImageProcessors.Resize(
+                size: CGSize(width: Self.longestSide, height: Self.longestSide),
+                unit: .pixels,
+                contentMode: .aspectFit
+            )
+        ])
+        .priority(.high)
     }
 }
 
