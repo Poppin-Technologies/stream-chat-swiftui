@@ -120,6 +120,12 @@ class InputTextView: UITextView, AccessibilityView {
             )
         )
         placeholderLabel.pin(anchors: [.centerY], to: self)
+        // A scrolling view's edges are its content's, and its content grows with
+        // the label: the field's own width is what makes a long placeholder end
+        // in dots (it was cut in the middle of a letter on an iPhone SE).
+        placeholderLabel.widthAnchor.constraint(
+            lessThanOrEqualTo: widthAnchor, constant: -directionalLayoutMargins.leading
+        ).isActive = true
         isScrollEnabled = true
     }
 
