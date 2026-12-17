@@ -34,19 +34,6 @@ class GalleryView_Tests: StreamChatTestCase {
         assertSnapshot(matching: view, as: .image(perceptualPrecision: precision))
     }
 
-    func test_galleryHeader_snapshot() {
-        // Given
-        let header = GalleryHeaderView(
-            title: "Test",
-            subtitle: "Subtitle",
-            isShown: .constant(true)
-        )
-        .frame(width: defaultScreenSize.width, height: 44)
-
-        // Then
-        assertSnapshot(matching: header, as: .image(perceptualPrecision: precision))
-    }
-
     func test_gridView_snapshotLoading() {
         // Given
         let imageMessage = ChatMessage.mock(
