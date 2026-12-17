@@ -13,6 +13,7 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
 
     /// Poppin: what Reply in the photo viewer does; nil where a reply cannot start.
     @Environment(\.photoViewerReply) private var photoViewerReply
+    @Environment(\.photoViewerReacts) private var photoViewerReacts
 
     var factory: Factory
     let message: ChatMessage
@@ -22,7 +23,6 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
 
     /// The open viewer: which photo it starts on, and whether it starts as the grid.
     @State private var viewer: PhotoViewerStart?
-    @State private var replyAfterClose = false
 
     /// Poppin (2026-11-06): a live dm/group photo on the vanishing lifecycle carries
     /// `extraData["expiresAt"]`. The other person sees it sealed behind "Tap to view", and the
@@ -60,34 +60,23 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
                 VanishingMediaCaption(opensOnce: isVanishing, noScreenshots: message.blocksScreenshots)
             }
         }
-        .fullScreenCover(item: $viewer, onDismiss: {
+        .opensViewer(on: $viewer, onClosed: {
             if isSealed, let cid = message.cid {
                 chatClient.reportMediaViewed(channelId: cid.id, messageId: message.id)
             }
-            if replyAfterClose {
-                replyAfterClose = false
-                photoViewerReply?()
-            }
-        }) { start in
+        }) { start, exit in
             GalleryView(
                 imageAttachments: message.imageAttachments,
                 author: message.author,
-                isShown: Binding(
-                    get: { viewer != nil },
-                    set: { shown in
-                        if !shown { viewer = nil }
-                    }
-                ),
+                isShown: exit.isShown,
                 selected: start.index,
                 startsInGrid: start.grid,
                 isOneTimeView: isSealed,
                 isProtected: isCovered,
-                onReply: photoViewerReply == nil ? nil : {
-                    replyAfterClose = true
-                    viewer = nil
-                }
+                reactsTo: photoViewerReacts && !isSealed ? message : nil,
+                onReply: photoViewerReply.map { reply in { exit.close(then: reply) } }
             )
-            .mediaCover(isCovered) { viewer = nil }
+            .mediaCover(isCovered) { exit.close() }
         }
         .accessibilityIdentifier("ImageAttachmentContainer")
     }
@@ -222,8 +211,7 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
 }
 
 /// What the photo viewer opens on.
-struct PhotoViewerStart: Identifiable {
-    let id = UUID()
+struct PhotoViewerStart: Equatable {
     let index: Int
     let grid: Bool
 }

@@ -24,6 +24,9 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
     @State private var loadedRatio: CGFloat?
     /// Poppin (2026-12-11): the GIF or sticker opened big, in the photo viewer.
     @State private var viewerShown = false
+    /// Poppin (2026-12-17): the viewer has the same Reply and the same reactions as a photo's.
+    @Environment(\.photoViewerReply) private var photoViewerReply
+    @Environment(\.photoViewerReacts) private var photoViewerReacts
 
     public var body: some View {
         VStack(
@@ -98,11 +101,13 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
             alignment: message.isSentByCurrentUser ? .trailing : .leading
         )
         .accessibilityIdentifier("GiphyAttachmentView")
-        .fullScreenCover(isPresented: $viewerShown) {
+        .opensViewer(when: $viewerShown) { exit in
             GalleryView(
                 gif: message.giphyAttachments[0].previewURL,
                 author: message.author,
-                isShown: $viewerShown
+                isShown: exit.isShown,
+                reactsTo: photoViewerReacts ? message : nil,
+                onReply: photoViewerReply.map { reply in { exit.close(then: reply) } }
             )
         }
     }

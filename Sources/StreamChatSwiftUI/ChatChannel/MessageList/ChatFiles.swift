@@ -58,7 +58,7 @@ enum ChatFileLabel {
     }
 
     /// "PDF Document", as iOS names the kind. A kind iOS does not know reads "ZZZ File".
-    private static func kind(of name: String, url: URL) -> String {
+    static func kind(of name: String, url: URL) -> String {
         let ext = fileExtension(of: name, url: url)
         if !ext.isEmpty,
            let described = UTType(filenameExtension: ext)?.localizedDescription,
@@ -106,18 +106,12 @@ final class ChatFileStore {
         named name: String?,
         completion: @escaping (Result<URL, Error>) -> Void
     ) {
-        if remote.isFileURL {
-            completion(.success(remote))
+        if let kept = keptCopy(of: remote, named: name) {
+            completion(.success(kept))
             return
         }
         let key = Self.key(for: remote)
-        let place = folder
-            .appendingPathComponent(key, isDirectory: true)
-            .appendingPathComponent(ChatFileLabel.fileName(name, url: remote))
-        if FileManager.default.fileExists(atPath: place.path) {
-            completion(.success(place))
-            return
-        }
+        let place = place(of: remote, named: name)
         if waiting[key] != nil {
             waiting[key]?.append(completion)
             return
@@ -147,6 +141,19 @@ final class ChatFileStore {
             }
         }
         .resume()
+    }
+
+    /// The copy of `remote` that is on the phone already. Nil when it was never fetched.
+    func keptCopy(of remote: URL, named name: String?) -> URL? {
+        if remote.isFileURL { return remote }
+        let place = place(of: remote, named: name)
+        return FileManager.default.fileExists(atPath: place.path) ? place : nil
+    }
+
+    private func place(of remote: URL, named name: String?) -> URL {
+        folder
+            .appendingPathComponent(Self.key(for: remote), isDirectory: true)
+            .appendingPathComponent(ChatFileLabel.fileName(name, url: remote))
     }
 
     /// The picture of the file's first page, for the hold. Nil for a kind with no page to show

@@ -133,6 +133,7 @@ public struct VideoAttachmentView: View {
         self.cornerRadius = cornerRadius
     }
 
+    @Environment(\.photoViewerReacts) private var photoViewerReacts
     @State var previewImage: UIImage?
     @State var error: Error?
     @State var fullScreenShown = false
@@ -162,6 +163,7 @@ public struct VideoAttachmentView: View {
             sealed: message.mediaIsSealed,
             opensOnce: isSealed,
             covered: message.mediaIsCovered,
+            reactsTo: photoViewerReacts && !isSealed ? message : nil,
             onViewerClosed: {
                 if isSealed, let cid = message.cid {
                     chatClient.reportMediaViewed(channelId: cid.id, messageId: message.id)
@@ -192,7 +194,10 @@ public struct VideoAttachmentContentView: View {
     /// Once); `covered` shows its player inside the app's capture cover.
     public var opensOnce: Bool = true
     public var covered: Bool = false
+    /// Poppin (2026-12-17): the message a reaction in the viewer goes to. Nil: none can be given.
+    public var reactsTo: ChatMessage? = nil
     public var onViewerClosed: (() -> Void)? = nil
+    @Environment(\.photoViewerReply) private var photoViewerReply
   
   
     public init(
@@ -204,6 +209,7 @@ public struct VideoAttachmentContentView: View {
         sealed: Bool = false,
         opensOnce: Bool = true,
         covered: Bool = false,
+        reactsTo: ChatMessage? = nil,
         onViewerClosed: (() -> Void)? = nil
     ) {
       self.attachment = attachment
@@ -214,6 +220,7 @@ public struct VideoAttachmentContentView: View {
       self.sealed = sealed
       self.opensOnce = opensOnce
       self.covered = covered
+      self.reactsTo = reactsTo
       self.onViewerClosed = onViewerClosed
     }
 
@@ -231,16 +238,18 @@ public struct VideoAttachmentContentView: View {
                 videoPreview
             }
         }
-        .fullScreenCover(isPresented: $fullScreenShown, onDismiss: {
-            onViewerClosed?()
-        }) {
-            VideoPlayerView(
-                attachment: attachment,
+        .opensViewer(when: $fullScreenShown, onClosed: { onViewerClosed?() }) { exit in
+            GalleryView(
+                video: attachment,
+                poster: previewImage,
                 author: author,
-                isShown: $fullScreenShown,
-                allowsShare: !sealed
+                isShown: exit.isShown,
+                isOneTimeView: sealed && opensOnce,
+                isProtected: covered,
+                reactsTo: reactsTo,
+                onReply: photoViewerReply.map { reply in { exit.close(then: reply) } }
             )
-            .mediaCover(covered) { fullScreenShown = false }
+            .mediaCover(covered) { exit.close() }
         }
         .onAppear {
             guard !sealed else { return } // nothing to preview behind the seal

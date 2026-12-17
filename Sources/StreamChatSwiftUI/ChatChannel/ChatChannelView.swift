@@ -164,6 +164,7 @@ public struct ChatChannelView<Factory: ViewFactory>: View, KeyboardReadable {
         .ignoresSafeArea(.container, edges: tabBarAvailable ? .bottom : [])
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("ChatChannelView")
+        .holdsViewers()
         .environmentObject(viewModel)
         // Poppin (2026-11-22): what a tap on a photo under Invisible Ink holds for (`ChatInkReveals`).
         .environment(\.chatInkScreen, viewModel)

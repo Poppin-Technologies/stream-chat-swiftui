@@ -7,9 +7,10 @@ import SwiftUI
 
 /// View used for displaying image attachments in a gallery.
 ///
-/// Poppin (2026-11-21): the look of Messages' photo viewer. Black, "2 of 8" on top with the grid
-/// button and Done, Share bottom left, Reply bottom right, all over the picture (2026-12-17), a pull
-/// down closes. The grid is the viewer's second face (`GridPhotosView`), not a sheet on top of it.
+/// Poppin (2026-11-21): the look of Messages' photo viewer. Black, the title on top ("Photo", "2 of 8")
+/// with its menu, the grid button and Done, Share bottom left, the reactions in the middle, Reply
+/// bottom right, all over the picture (2026-12-17), a pull down closes. The grid is the viewer's
+/// second face (`GridPhotosView`), not a sheet on top of it. A GIF, a sticker and a video open in it too.
 public struct GalleryView: View {
 
     @Environment(\.presentationMode) var presentationMode
@@ -22,6 +23,9 @@ public struct GalleryView: View {
     /// Poppin (2026-12-11): one GIF or sticker opened big from its bubble. It has no image
     /// attachment of its own, so the viewer takes the address of its file.
     private var gif: URL?
+    /// Poppin (2026-12-17): one video opened from its bubble, and the picture drawn of it there.
+    private var video: ChatMessageVideoAttachment?
+    private var poster: UIImage?
     var author: ChatUser
     @Binding var isShown: Bool
     /// The receiver's one view of a photo that disappears after viewing: no Share (it could be saved),
@@ -33,8 +37,23 @@ public struct GalleryView: View {
     /// Reply under a photo. The chat row sets it; nil on the group's media page, where there is no
     /// message to answer.
     var onReply: (() -> Void)?
+    /// Poppin (2026-12-17): the message a reaction goes to. Nil where nobody can react to it: the
+    /// group's media page, a View Once photo, a chat without reactions.
+    var reactsTo: ChatMessage?
     @State private var selected: Int
-    @State private var loadedImages = [Int: UIImage]()
+    /// The pictures that stand on their page and have no file yet.
+    @State private var drawn = [Int: ImageContainer]()
+    /// What the title's menu and Share know of each page. Never one of a sealed photo or video.
+    @State private var documents = [Int: GalleryDocument]()
+    /// Where this viewer puts its files.
+    @State private var folder = UUID().uuidString
+    @State private var player: GalleryPlayer?
+    @State private var reactionsShown = false
+    /// The file the system's "Save to Files" page is open on.
+    @State private var saving: SavedFile?
+    /// A video is on its way to the phone for that page.
+    @State private var isFetching = false
+    @State private var fetchFailed = false
     @State private var gridShown: Bool
     /// The grid was opened from the chat ("8 Photos"): its back arrow closes the viewer.
     @State private var gridBackCloses: Bool
@@ -62,8 +81,14 @@ public struct GalleryView: View {
         )
     }
 
-    /// Poppin (2026-12-11): the viewer for one GIF or sticker: no grid and no Reply.
-    init(gif: URL, author: ChatUser, isShown: Binding<Bool>) {
+    /// Poppin (2026-12-11): the viewer for one GIF or sticker.
+    public init(
+        gif: URL,
+        author: ChatUser,
+        isShown: Binding<Bool>,
+        reactsTo: ChatMessage? = nil,
+        onReply: (() -> Void)? = nil
+    ) {
         self.init(
             imageAttachments: [],
             author: author,
@@ -71,10 +96,36 @@ public struct GalleryView: View {
             selected: 0,
             startsInGrid: false,
             isOneTimeView: false,
-            isProtected: false,
-            onReply: nil
+            reactsTo: reactsTo,
+            onReply: onReply
         )
         self.gif = gif
+    }
+
+    /// Poppin (2026-12-17): the viewer for one video.
+    public init(
+        video: ChatMessageVideoAttachment,
+        poster: UIImage? = nil,
+        author: ChatUser,
+        isShown: Binding<Bool>,
+        isOneTimeView: Bool = false,
+        isProtected: Bool = false,
+        reactsTo: ChatMessage? = nil,
+        onReply: (() -> Void)? = nil
+    ) {
+        self.init(
+            imageAttachments: [],
+            author: author,
+            isShown: isShown,
+            selected: 0,
+            startsInGrid: false,
+            isOneTimeView: isOneTimeView,
+            isProtected: isProtected,
+            reactsTo: reactsTo,
+            onReply: onReply
+        )
+        self.video = video
+        self.poster = poster
     }
 
     init(
@@ -85,6 +136,7 @@ public struct GalleryView: View {
         startsInGrid: Bool,
         isOneTimeView: Bool,
         isProtected: Bool = false,
+        reactsTo: ChatMessage? = nil,
         onReply: (() -> Void)?
     ) {
         self.imageAttachments = imageAttachments
@@ -92,6 +144,7 @@ public struct GalleryView: View {
         _isShown = isShown
         self.isOneTimeView = isOneTimeView
         self.isProtected = isProtected
+        self.reactsTo = reactsTo
         self.onReply = onReply
         _selected = State(initialValue: selected)
         _gridShown = State(initialValue: startsInGrid && !isOneTimeView)
@@ -141,7 +194,7 @@ public struct GalleryView: View {
                     ZoomableScrollView {
                         barsShown.toggle()
                     } content: {
-                        GalleryPicture(source: sources[index]) { loadedImages[index] = $0 }
+                        page(index)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(Color.black)
                     }
@@ -162,14 +215,29 @@ public struct GalleryView: View {
                 }
             )
 
+            if reactionsShown {
+                // The picture steps back behind the row of reactions, and a tap beside the row closes it.
+                Color.black.opacity(0.5)
+                    .ignoresSafeArea()
+                    .onTapGesture { reactionsShown = false }
+                    .transition(.opacity)
+            }
+
             GeometryReader { reader in
                 VStack(spacing: 0) {
                     topBar
                         .padding(.top, max(topRoom, reader.safeAreaInsets.top))
                         .background(shade(from: .top))
                     Spacer(minLength: 0)
-                    bottomBar
-                        .background(shade(from: .bottom))
+                    VStack(spacing: 0) {
+                        if let player {
+                            GalleryScrubber(video: player, tint: colors.tintColor)
+                                // The row of reactions lies where it stands.
+                                .opacity(reactionsShown ? 0 : 1)
+                        }
+                        bottomBar
+                    }
+                    .background(shade(from: .bottom))
                 }
                 .ignoresSafeArea(edges: .top)
                 .onAppear { topRoom = max(topRoom, reader.safeAreaInsets.top) }
@@ -179,9 +247,124 @@ public struct GalleryView: View {
             .allowsHitTesting(barsShown)
             .animation(.easeOut(duration: 0.2), value: barsShown)
         }
+        .animation(.easeOut(duration: 0.2), value: reactionsShown)
         .statusBar(hidden: !barsShown)
         .onChange(of: barsShown) { shown in GalleryClock.hide(!shown) }
-        .onDisappear { GalleryClock.hide(false) }
+        .onChange(of: selected) { writeFile(of: $0) }
+        .onAppear(perform: open)
+        .onDisappear {
+            GalleryClock.hide(false)
+            player?.pause()
+        }
+        .sheet(item: $saving) { GalleryFileSaver(file: $0.id).ignoresSafeArea() }
+        .alert(isPresented: $fetchFailed) {
+            Alert(
+                title: Text("Couldn't get the video"),
+                message: Text("Check your connection and try again."),
+                dismissButton: .default(Text("OK"))
+            )
+        }
+    }
+
+    /// The video, or a picture that says what it was drawn from once it stands.
+    @ViewBuilder
+    private func page(_ index: Int) -> some View {
+        if video != nil {
+            if let player {
+                GalleryVideo(video: player, poster: poster)
+                    .onReceive(player.$bytes) { documents[0]?.detail = videoDetail(bytes: $0) }
+            }
+        } else {
+            GalleryPicture(source: sources[index]) { picture in
+                guard !isSealed, documents[index] == nil else { return }
+                drawn[index] = picture
+                if index == selected { writeFile(of: index) }
+            }
+        }
+    }
+
+    private func open() {
+        GalleryFile.sweep(keeping: folder)
+        guard let video, player == nil else { return }
+        let kept = ChatFileStore.shared.keptCopy(of: video.videoURL, named: videoName(video))
+        if !isSealed {
+            documents[0] = GalleryDocument(
+                file: kept,
+                address: video.videoURL,
+                detail: videoDetail(bytes: 0),
+                picture: poster,
+                prints: false
+            )
+        }
+        let player = GalleryPlayer(address: kept ?? video.videoURL)
+        self.player = player
+        player.start()
+    }
+
+    /// Puts the picture on screen into a file, for the title's menu, Share, Save to Files and Print.
+    private func writeFile(of index: Int) {
+        guard !isSealed, let picture = drawn.removeValue(forKey: index) else { return }
+        let source = sources[index]
+        GalleryFile.write(picture, of: source, named: gif == nil ? "Photo" : "GIF", in: folder) { file in
+            guard let file else { return }
+            let bytes = (try? file.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            documents[index] = GalleryDocument(
+                file: file,
+                address: source,
+                detail: detail(ChatFileLabel.kind(of: file.lastPathComponent, url: file), bytes: Int64(bytes)),
+                picture: picture.image,
+                prints: true
+            )
+        }
+    }
+
+    /// A picture has its file. A video plays off its address, so its file is fetched here, once.
+    private func saveToFiles() {
+        if let file = document?.file {
+            saving = SavedFile(id: file)
+            return
+        }
+        guard let video, !isFetching else { return }
+        isFetching = true
+        ChatFileStore.shared.localCopy(of: video.videoURL, named: videoName(video)) { result in
+            isFetching = false
+            switch result {
+            case let .success(file):
+                documents[0]?.file = file
+                saving = SavedFile(id: file)
+            case .failure:
+                fetchFailed = true
+            }
+        }
+    }
+
+    private func putOnPaper() {
+        guard let file = document?.file else { return }
+        let job = UIPrintInfo(dictionary: nil)
+        job.outputType = .photo
+        job.jobName = title
+        let printer = UIPrintInteractionController.shared
+        printer.printInfo = job
+        printer.printingItem = file
+        printer.present(animated: true)
+    }
+
+    /// "MPEG-4 Movie" and "12.4 MB" under it, once the size is known.
+    private func videoDetail(bytes: Int64) -> String {
+        guard let video else { return "" }
+        return detail(ChatFileLabel.kind(of: video.title ?? "", url: video.videoURL), bytes: bytes)
+    }
+
+    /// What the menu says over its rows: "JPEG Image", and "205 KB" under it.
+    private func detail(_ kind: String, bytes: Int64) -> String {
+        guard bytes > 0 else { return kind }
+        return kind + "\n" + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+
+    /// The name of the video's copy on the phone, which its menu and the Files app show.
+    private func videoName(_ video: ChatMessageVideoAttachment) -> String {
+        let ext = ChatFileLabel.fileExtension(of: video.title, url: video.videoURL)
+        return "Video." + (ext.isEmpty ? "mp4" : ext)
     }
 
     /// Dark behind a bar, so its buttons read on a white picture too.
@@ -197,15 +380,15 @@ public struct GalleryView: View {
 
     private var topBar: some View {
         ZStack {
-            if sources.count > 1 {
-                Text("\(selected + 1) of \(sources.count)")
-                    .font(fonts.bodyBold)
-                    .foregroundColor(.white)
-                    .accessibilityIdentifier("GalleryCount")
-            }
+            GalleryTitle(title: title, document: document, onSave: saveToFiles, onPrint: putOnPaper)
 
             HStack(spacing: 20) {
                 Spacer()
+
+                if isFetching {
+                    ProgressView()
+                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                }
 
                 if showsGridButton {
                     Button {
@@ -237,22 +420,30 @@ public struct GalleryView: View {
     }
 
     private var bottomBar: some View {
-        HStack {
-            if !isOneTimeView, !isProtected {
-                ShareButtonView(content: sharingContent, tint: colors.tintColor)
-                    .frame(width: 44, height: 44)
-            }
-
-            Spacer()
-
-            if !isOneTimeView, let onReply {
-                Button(action: onReply) {
-                    Image(systemName: "arrowshape.turn.up.left")
-                        .font(.system(size: 21, weight: .regular))
+        ZStack {
+            HStack {
+                if !isSealed {
+                    ShareButtonView(content: document?.shared ?? [], tint: colors.tintColor)
                         .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
+                        .disabled(document == nil)
                 }
-                .accessibilityIdentifier("GalleryReplyButton")
+
+                Spacer()
+
+                if !isOneTimeView, let onReply {
+                    Button(action: onReply) {
+                        Image(systemName: "arrowshape.turn.up.left")
+                            .font(.system(size: 21, weight: .regular))
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityIdentifier("GalleryReplyButton")
+                }
+            }
+            .opacity(reactionsShown ? 0.4 : 1)
+
+            if let reactsTo {
+                GalleryReactButton(message: reactsTo, isOpen: $reactionsShown)
             }
         }
         .foregroundColor(colors.tintColor)
@@ -264,15 +455,20 @@ public struct GalleryView: View {
         !isOneTimeView && sources.count > 1
     }
 
-    private var sharingContent: [UIImage] {
-        if let image = loadedImages[selected] {
-            return [image]
-        } else {
-            return []
-        }
+    private var title: String {
+        if sources.count > 1 { return "\(selected + 1) of \(sources.count)" }
+        if video != nil { return "Video" }
+        return gif == nil ? "Photo" : "GIF"
     }
 
+    /// The page on screen. Nil while its picture loads, and for a sealed one: no menu, nothing to share.
+    private var document: GalleryDocument? { documents[selected] }
+
+    /// Shown once, or marked No Screenshots: it must not leave the viewer.
+    private var isSealed: Bool { isOneTimeView || isProtected }
+
     private var sources: [URL] {
+        if let video { return [video.videoURL] }
         if let gif { return [gif] }
         return imageAttachments.map { attachment in
             attachment.imageURL
@@ -287,14 +483,85 @@ public enum GalleryClock {
     public static var hide: (Bool) -> Void = { _ in }
 }
 
+/// Poppin (2026-12-17): the reactions over a picture are the ones a held message gets, and those are
+/// the app's. It hands them over here.
+public enum GalleryReactions {
+    /// The row. The second value is told the reaction a finger chose.
+    public static var row: ((ChatMessage, @escaping (MessageReactionType) -> Void) -> AnyView)?
+    /// A reaction as the emoji it stands for.
+    public static var emoji: (MessageReactionType) -> String? = { _ in nil }
+}
+
+/// The button in the middle of the bottom bar, as in Messages. It opens the row of reactions over itself
+/// and wears the reader's own reaction once there is one.
+private struct GalleryReactButton: View {
+    @StateObject private var viewModel: ReactionsOverlayViewModel
+    @Binding var isOpen: Bool
+    /// What was given last in here: of several reactions of one's own, the button wears that one.
+    @State private var given: MessageReactionType?
+
+    init(message: ChatMessage, isOpen: Binding<Bool>) {
+        _viewModel = StateObject(wrappedValue: ReactionsOverlayViewModel(message: message))
+        _isOpen = isOpen
+    }
+
+    var body: some View {
+        Button {
+            isOpen.toggle()
+        } label: {
+            Group {
+                if let mine {
+                    Text(mine).font(.system(size: 24))
+                } else {
+                    // Messages' sign: a plus in a bubble with its dot.
+                    Image(systemName: "plus.circle")
+                        .font(.system(size: 23, weight: .regular))
+                        .overlay(Circle().frame(width: 5, height: 5).offset(x: 3, y: 2), alignment: .bottomTrailing)
+                }
+            }
+            .frame(width: 44, height: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("React")
+        .accessibilityIdentifier("GalleryReactButton")
+        .overlay(
+            Group {
+                if isOpen, let row = GalleryReactions.row {
+                    row(viewModel.message) { reaction in
+                        isOpen = false
+                        given = reaction
+                        viewModel.reactionTapped(reaction)
+                    }
+                    .fixedSize()
+                    .offset(y: -54)
+                    .transition(.scale(scale: 0.7, anchor: .bottom).combined(with: .opacity))
+                    .accessibilityIdentifier("GalleryReactionRow")
+                }
+            },
+            alignment: .bottom
+        )
+    }
+
+    private var mine: String? {
+        let own = viewModel.message.currentUserReactions.map(\.type)
+        let worn = own.first { $0 == given } ?? own.min { $0.rawValue < $1.rawValue }
+        return worn.flatMap { GalleryReactions.emoji($0) }
+    }
+}
+
+/// The file a system page is open on.
+private struct SavedFile: Identifiable {
+    let id: URL
+}
+
 /// Poppin (2026-12-17): a photo, a GIF or a sticker on its page of the viewer, drawn once: as large as
 /// the page allows at its own shape, and with the pixels it was sent with, so a zoom stays sharp. Until
 /// that day the page drew a copy no sharper than the screen inside a square as wide as the phone (a tall
 /// photo stood 199 of 430 pt wide), and a second, nearly invisible one behind it.
 private struct GalleryPicture: View {
     let source: URL
-    /// The loaded picture, for Share.
-    let onLoaded: (UIImage) -> Void
+    /// The loaded picture, for the file behind the title's menu and Share.
+    let onLoaded: (ImageContainer) -> Void
 
     /// What a side may keep in pixels: a camera's 48 megapixel original would take 190 MB.
     private static let longestSide: CGFloat = 4096
@@ -313,7 +580,7 @@ private struct GalleryPicture: View {
                     .progressViewStyle(CircularProgressViewStyle(tint: .white))
             }
         }
-        .onSuccess { onLoaded($0.image) }
+        .onSuccess { onLoaded($0.container) }
         .processors([
             ImageProcessors.Resize(
                 size: CGSize(width: Self.longestSide, height: Self.longestSide),
@@ -329,11 +596,21 @@ private struct PhotoViewerReplyKey: EnvironmentKey {
     static let defaultValue: (() -> Void)? = nil
 }
 
+private struct PhotoViewerReactsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
 extension EnvironmentValues {
     /// Poppin: what Reply in the photo viewer does for the row above. Nil where a reply cannot start
     /// (inside the reply view, quotes off, a deleted message), so the button is not drawn there.
     var photoViewerReply: (() -> Void)? {
         get { self[PhotoViewerReplyKey.self] }
         set { self[PhotoViewerReplyKey.self] = newValue }
+    }
+
+    /// Poppin (2026-12-17): the photo viewer opened from the row above offers the reactions.
+    var photoViewerReacts: Bool {
+        get { self[PhotoViewerReactsKey.self] }
+        set { self[PhotoViewerReactsKey.self] = newValue }
     }
 }

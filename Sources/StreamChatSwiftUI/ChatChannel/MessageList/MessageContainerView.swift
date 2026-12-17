@@ -272,6 +272,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         }
         .offset(x: min(self.offsetX, maximumHorizontalSwipeDisplacement))
         .environment(\.photoViewerReply, photoViewerReply)
+        .environment(\.photoViewerReacts, photoViewerReacts)
         // Poppin: the swipe-to-reply drag lives in its own modifier, so a touch-move on this
         // bubble no longer re-runs the whole row's body (see `ReplySwipeDrag`).
         .modifier(ReplySwipeDrag(
@@ -609,6 +610,11 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
 
     private var messageListConfig: MessageListConfig {
         utils.messageListConfig
+    }
+
+    /// Poppin (2026-12-17): the photo viewer offers the reactions wherever a hold on this message does.
+    private var photoViewerReacts: Bool {
+        channel.config.reactionsEnabled && !message.isDeleted && !message.isBounced && message.localState == nil
     }
 
     /// Poppin (2026-11-21): Reply in the photo viewer does what a swipe to reply does on this row,
