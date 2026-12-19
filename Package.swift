@@ -39,3 +39,9 @@ package.dependencies.append(
     .package(url: "https://github.com/apple/swift-docc-plugin", from: "1.0.0")
 )
 #endif
+
+// The store build favors a small program over the last bit of speed, as the app's own targets do
+// (poppin-core says the same). Measured 2026-12-19 before it landed: see the commit.
+for target in package.targets {
+    target.swiftSettings = (target.swiftSettings ?? []) + [.unsafeFlags(["-Osize"], .when(configuration: .release))]
+}
