@@ -648,13 +648,16 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     /// top on the screen's top edge) put a jumped-to message under the header: on a tall phone a GIF or
     /// a one line message could not be seen at all (seen from the page of what a chat holds; the pin bar
     /// and the search inside a chat jump this way too). `scrollTo` lays one point of the row on the same
-    /// point of the screen, so with this anchor a short row's top stands just under the header and a
-    /// tall row keeps most of itself in sight. A place exact for every height needs the row's height,
-    /// as the opening at the first unread message has it (`openAtUnread`).
+    /// point of the screen, so a row's top stands under the header's edge less its own share of the
+    /// screen. With a line's room over it (40 points) a short row stands that far under the header, a row
+    /// of a third of the screen stands at its edge, and a taller one keeps most of itself in sight
+    /// (measured on an iPhone SE: a link with its card at 57 with 8 points of room, where the header ends
+    /// near 66). A place exact for every height needs the row's height, as the opening at the first
+    /// unread message has it (`openAtUnread`).
     private func jumpAnchor(viewHeight: CGFloat) -> UnitPoint {
         let plain = messageListConfig.scrollingAnchor
         guard messageListTopInset > 0, viewHeight > 0, plain == .bottom else { return plain }
-        return UnitPoint(x: 0.5, y: 1 - min(0.5, (messageListTopInset + 8) / viewHeight))
+        return UnitPoint(x: 0.5, y: 1 - min(0.5, (messageListTopInset + 40) / viewHeight))
     }
 
     /// Poppin (2026-12-05): the viewer is at the chat's newest message. The list rests on its
