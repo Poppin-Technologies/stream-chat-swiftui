@@ -40,6 +40,9 @@ public struct GalleryView: View {
     /// Poppin (2026-12-17): the message a reaction goes to. Nil where nobody can react to it: the
     /// group's media page, a View Once photo, a chat without reactions.
     var reactsTo: ChatMessage?
+    /// Poppin (2026-12-19): who sent what is on screen and when (`posted(_:)`). The bottom bar says it in
+    /// its middle, where a chat's viewer has the reactions.
+    private var posted: GalleryPosted?
     @State private var selected: Int
     /// The pictures that stand on their page and have no file yet.
     @State private var drawn = [Int: ImageContainer]()
@@ -149,6 +152,14 @@ public struct GalleryView: View {
         _selected = State(initialValue: selected)
         _gridShown = State(initialValue: startsInGrid && !isOneTimeView)
         _gridBackCloses = State(initialValue: startsInGrid)
+    }
+
+    /// Poppin (2026-12-19): the same viewer, saying who sent what it is open on and when. The page of
+    /// what a chat holds asks for it. A chat's own viewer does not: there the message is in sight.
+    public func posted(_ posted: GalleryPosted?) -> GalleryView {
+        var viewer = self
+        viewer.posted = posted
+        return viewer
     }
 
     public var body: some View {
@@ -444,6 +455,10 @@ public struct GalleryView: View {
 
             if let reactsTo {
                 GalleryReactButton(message: reactsTo, isOpen: $reactionsShown)
+            } else if let posted {
+                GalleryPostedLine(posted: posted)
+                    // Clear of a 44 pt button and its gap at both ends: the words keep to the middle.
+                    .padding(.horizontal, 44 + 8)
             }
         }
         .foregroundColor(colors.tintColor)
@@ -473,6 +488,55 @@ public struct GalleryView: View {
         return imageAttachments.map { attachment in
             attachment.imageURL
         }
+    }
+}
+
+/// Poppin (2026-12-19, Jackie: "I want to know who posted it when etc and click again redirect to where it
+/// was in the chat"): who sent what the viewer is open on and when, and what a tap on those words does. The
+/// page of what a chat holds hands it in and goes to the message's place in the chat. The words are the
+/// caller's: the app knows the names people go by and how it says a time.
+public struct GalleryPosted {
+    let name: String
+    let time: String
+    let onTap: () -> Void
+
+    public init(by name: String, time: String, onTap: @escaping () -> Void) {
+        self.name = name
+        self.time = time
+        self.onTap = onTap
+    }
+}
+
+/// The middle of the bottom bar on the page of what a chat holds: the sender's name over the day and the
+/// time, as Telegram's viewer says it. The arrow says the words lead somewhere.
+private struct GalleryPostedLine: View {
+    @Injected(\.fonts) private var fonts
+
+    let posted: GalleryPosted
+
+    var body: some View {
+        Button(action: posted.onTap) {
+            VStack(spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(posted.name)
+                        .font(fonts.subheadlineBold)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 11, weight: .semibold))
+                        .opacity(0.6)
+                }
+                Text(posted.time)
+                    .font(fonts.footnote)
+                    .opacity(0.7)
+                    .lineLimit(1)
+            }
+            .foregroundColor(.white)
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .accessibilityLabel("\(posted.name), \(posted.time)")
+        .accessibilityHint("Shows the message in the chat")
+        .accessibilityIdentifier("GalleryPostedLine")
     }
 }
 
