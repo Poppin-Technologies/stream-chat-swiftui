@@ -476,16 +476,17 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                             }
                             return
                         }
+                        let anchor = jumpAnchor(viewHeight: geo.size.height + bottomInset)
                         withAnimation {
                             if bottomInset > 0, scrolledId == messages.first?.messageId {
                                 // Newest message = the rest position, keeping the room under the bar.
                                 scrollView.scrollTo(messageListBottomInsetId, anchor: .top)
                             } else {
-                                scrollView.scrollTo(scrolledId, anchor: messageListConfig.scrollingAnchor)
+                                scrollView.scrollTo(scrolledId, anchor: anchor)
                             }
                         }
                         if scrolledId != messages.first?.messageId {
-                            goAgain(to: scrolledId, in: scrollView, passes: 2)
+                            goAgain(to: scrolledId, in: scrollView, anchor: anchor, passes: 2)
                         }
                     }
                 }
@@ -629,17 +630,31 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     /// first searches showed the found message). Only while the list is still asked for that
     /// row (the view model takes `scrolledId` back two seconds after a jump, and a later jump
     /// changes it) and only while the viewer leaves the list alone: a finger on it ends this.
-    private func goAgain(to rowId: String, in scrollView: ScrollViewProxy, passes: Int) {
+    private func goAgain(to rowId: String, in scrollView: ScrollViewProxy, anchor: UnitPoint, passes: Int) {
         guard passes > 0 else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) {
             guard scrolledId == rowId, viewModel.listMotion.isMoving?() != true else { return }
             // The list is sent again: the scroll view follows no row of its own after it.
             viewModel.heldRow.namedByList = false
             withAnimation {
-                scrollView.scrollTo(rowId, anchor: messageListConfig.scrollingAnchor)
+                scrollView.scrollTo(rowId, anchor: anchor)
             }
-            goAgain(to: rowId, in: scrollView, passes: passes - 1)
+            goAgain(to: rowId, in: scrollView, anchor: anchor, passes: passes - 1)
         }
+    }
+
+    /// Poppin (2026-12-19): where a jump lays its message. The list is flipped and its topmost
+    /// `messageListTopInset` points lie under the chat's floating header, so the plain anchor (the row's
+    /// top on the screen's top edge) put a jumped-to message under the header: on a tall phone a GIF or
+    /// a one line message could not be seen at all (seen from the page of what a chat holds; the pin bar
+    /// and the search inside a chat jump this way too). `scrollTo` lays one point of the row on the same
+    /// point of the screen, so with this anchor a short row's top stands just under the header and a
+    /// tall row keeps most of itself in sight. A place exact for every height needs the row's height,
+    /// as the opening at the first unread message has it (`openAtUnread`).
+    private func jumpAnchor(viewHeight: CGFloat) -> UnitPoint {
+        let plain = messageListConfig.scrollingAnchor
+        guard messageListTopInset > 0, viewHeight > 0, plain == .bottom else { return plain }
+        return UnitPoint(x: 0.5, y: 1 - min(0.5, (messageListTopInset + 8) / viewHeight))
     }
 
     /// Poppin (2026-12-05): the viewer is at the chat's newest message. The list rests on its
