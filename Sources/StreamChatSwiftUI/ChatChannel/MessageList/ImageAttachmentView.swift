@@ -24,6 +24,23 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
     /// The open viewer: which photo it starts on, and whether it starts as the grid.
     @State private var viewer: PhotoViewerStart?
 
+    /// Poppin (2026-12-22): open to the app, whose factory builds this view itself to stand its
+    /// side buttons (save, share) beside a friend's picture. The same members, in the same order,
+    /// as the factory's default passes them.
+    public init(
+        factory: Factory,
+        message: ChatMessage,
+        width: CGFloat,
+        isFirst: Bool,
+        scrolledId: Binding<String?>
+    ) {
+        self.factory = factory
+        self.message = message
+        self.width = width
+        self.isFirst = isFirst
+        _scrolledId = scrolledId
+    }
+
     /// Poppin (2026-11-06): a live dm/group photo on the vanishing lifecycle carries
     /// `extraData["expiresAt"]`. The other person sees it sealed behind "Tap to view", and the
     /// view itself is what makes it disappear: closing the gallery reports `viewed`, the server
