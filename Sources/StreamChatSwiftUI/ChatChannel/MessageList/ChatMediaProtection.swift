@@ -100,6 +100,69 @@ public struct SealedPhotoCard: View {
     }
 }
 
+public extension View {
+    /// Opens the viewer of another person's sealed photo or video from outside a message list: a
+    /// chat list's row that says New Snap (2026-12-23). It is the viewer the sealed card opens,
+    /// under the app's cover where the media is covered. Once it is gone a View Once picture is
+    /// reported as seen, then `onClosed` runs.
+    func opensSealedMedia(
+        of message: ChatMessage?,
+        when isAsked: Binding<Bool>,
+        onClosed: @escaping () -> Void = {}
+    ) -> some View {
+        modifier(SealedMediaOpener(message: message, isAsked: isAsked, onClosed: onClosed))
+    }
+}
+
+private struct SealedMediaOpener: ViewModifier {
+    @Injected(\.chatClient) private var chatClient
+
+    let message: ChatMessage?
+    @Binding var isAsked: Bool
+    let onClosed: () -> Void
+
+    func body(content: Content) -> some View {
+        content.opensViewer(when: $isAsked, onClosed: {
+            if let message, message.mediaOpensOnce, let cid = message.cid {
+                chatClient.reportMediaViewed(channelId: cid.id, messageId: message.id)
+            }
+            onClosed()
+        }) { exit in
+            if let message {
+                viewer(of: message, exit: exit)
+                    .mediaCover(message.mediaIsCovered) { exit.close() }
+            } else {
+                // Asked for with no message at hand: nothing to show, so it closes at once.
+                Color.clear.onAppear { exit.close() }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func viewer(of message: ChatMessage, exit: ViewerExit) -> some View {
+        if let video = message.videoAttachments.first {
+            GalleryView(
+                video: video,
+                author: message.author,
+                isShown: exit.isShown,
+                isOneTimeView: message.mediaOpensOnce,
+                isProtected: message.mediaIsCovered
+            )
+        } else {
+            GalleryView(
+                imageAttachments: message.imageAttachments,
+                author: message.author,
+                isShown: exit.isShown,
+                selected: 0,
+                startsInGrid: false,
+                isOneTimeView: message.mediaOpensOnce,
+                isProtected: message.mediaIsCovered,
+                onReply: nil
+            )
+        }
+    }
+}
+
 /// One line over the field while a choice is on: what this send does with its photos and videos.
 struct MediaChoiceLine: View {
     @Injected(\.colors) private var colors
