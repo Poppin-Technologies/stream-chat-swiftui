@@ -302,6 +302,10 @@ open class MessageComposerViewModel: ObservableObject {
     }
     
     @Published public var audioRecordingInfo = AudioRecordingInfo.initial
+
+    /// Poppin: a voice recording that broke (its recorder failed, or its take could not be read).
+    /// The composer is back at its start by then, and the app says why. An event, never a state.
+    public let recordingFailed = PassthroughSubject<Error, Never>()
     
     public let channelController: ChatChannelController
     public var messageController: ChatMessageController?

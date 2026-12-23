@@ -69,6 +69,7 @@ extension MessageComposerViewModel: AudioRecordingDelegate {
                     }
                 case let .failure(error):
                     log.error(error)
+                    self.recordingFailed.send(error)
                     // Unreadable take: nothing to review, nothing to keep.
                     try? FileManager.default.removeItem(at: location)
                     self.recordingState = .initial
@@ -85,6 +86,7 @@ extension MessageComposerViewModel: AudioRecordingDelegate {
         log.error(error)
         recordingState = .initial
         audioRecordingInfo = .initial
+        recordingFailed.send(error)
     }
 }
 
