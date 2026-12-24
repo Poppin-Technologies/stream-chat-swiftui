@@ -61,7 +61,8 @@ extension MessageAction {
             return messageActions
         }
 
-        if channel.config.quotesEnabled {
+        // Poppin (2026-12-24): no Reply where the viewer cannot write one (`viewerCanReply`).
+        if channel.config.quotesEnabled, channel.viewerCanReply {
             let replyAction = replyAction(
                 for: message,
                 channel: channel,

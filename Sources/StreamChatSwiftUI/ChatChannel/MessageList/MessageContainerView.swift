@@ -277,7 +277,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         // bubble no longer re-runs the whole row's body (see `ReplySwipeDrag`).
         .modifier(ReplySwipeDrag(
           minimumDistance: minimumSwipeDistance,
-          isEnabled: !message.isDeleted && channel.config.repliesEnabled
+          isEnabled: !message.isDeleted && channel.config.repliesEnabled && channel.viewerCanReply
         ) { translation in
           if !channel.config.quotesEnabled {
             return
@@ -454,6 +454,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         if let region = messageListConfig.replySwipeRegion,
            !replyViewCoversList,
            channel.config.quotesEnabled,
+           channel.viewerCanReply,
            !message.isDeleted {
             region()
         }
@@ -623,7 +624,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         if isInThread, messageListConfig.replyThreadEnabled {
             return nil
         }
-        guard channel.config.repliesEnabled, channel.config.quotesEnabled, !message.isDeleted, !replyViewCoversList else {
+        guard channel.config.repliesEnabled, channel.config.quotesEnabled, channel.viewerCanReply, !message.isDeleted, !replyViewCoversList else {
             return nil
         }
         return {

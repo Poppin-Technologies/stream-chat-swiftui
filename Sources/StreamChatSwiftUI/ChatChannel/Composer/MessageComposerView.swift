@@ -18,6 +18,8 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
   @State private var composerHeight: CGFloat = 0
   @State private var keyboardShown = false
   @State private var editedMessageWillShow = false
+  /// Poppin (2026-12-24): this field has started the reply or the edit it was born inside.
+  @State private var startedBornContext = false
   
   private var factory: Factory
   private var channelConfig: ChannelConfig?
@@ -55,7 +57,11 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
   var onMessageSent: () -> Void
   
   var canSendMessage: Bool {
-    viewModel.channelController.channel?.canSendMessage != false
+    guard let channel = viewModel.channelController.channel else { return true }
+    // Poppin (2026-12-24): a broadcast channel that takes replies gives a plain member the
+    // field for a Reply, and for an edit of an answer they wrote, and for nothing else.
+    return channel.canSendMessage
+      || channel.givesFieldForAnswer(replyingTo: quotedMessage, editing: editedMessage)
   }
 
   /// One send path for the arrow and for the voice review bar (`viewModel.voiceSendRequestCount`).
@@ -204,6 +210,24 @@ public struct MessageComposerView<Factory: ViewFactory>: View, KeyboardReadable 
         // as it is.
         if quotedId != nil {
           becomeFirstResponder()
+        }
+      }
+      .onAppear {
+        // Poppin (2026-12-24): a channel that gives its field for an answer alone (a broadcast
+        // channel that takes replies) builds this view AFTER the Reply or the edit was asked,
+        // and onChange never fires for a value a view is born with: the edit's words never
+        // reached the field. A field born inside an edit or a reply starts as the two handlers
+        // above start it, once: coming back to the screen changes nothing a person typed. One
+        // turn of the main queue later, when the text view listens for the keyboard's call.
+        guard !startedBornContext else { return }
+        startedBornContext = true
+        if let editedMessage {
+          viewModel.fillText(for: editedMessage)
+          editedMessageWillShow = true
+          viewModel.selectedRangeLocation = editedMessage.fullText.utf16.count
+          DispatchQueue.main.async { becomeFirstResponder() }
+        } else if quotedMessage != nil {
+          DispatchQueue.main.async { becomeFirstResponder() }
         }
       }
       .onChange(of: viewModel.composerCommand == nil) { c in
