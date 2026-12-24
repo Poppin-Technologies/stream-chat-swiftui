@@ -951,8 +951,9 @@ open class MessageComposerViewModel: ObservableObject {
     }
 
     /// Everything `clearInputData()` destroys, captured pre-send so a failed send can hand the
-    /// draft back instead of losing it.
-    struct ComposerInputSnapshot {
+    /// draft back instead of losing it. Public since 2026-12-23 as a value the app only holds
+    /// (`heldDraft()`, `takeUp(_:)`): what is in it stays the composer's own.
+    public struct ComposerInputSnapshot {
         let text: String
         let addedAssets: [AddedAsset]
         let addedFileURLs: [URL]
@@ -963,6 +964,15 @@ open class MessageComposerViewModel: ObservableObject {
         let noScreenshotsChosen: Bool
         let invisibleInkChosen: Bool
         let textStyles: [ChatTextStyle]
+
+        /// Nothing is in the field: no words and nothing added.
+        var isEmpty: Bool {
+            text.isEmpty
+                && addedAssets.isEmpty
+                && addedFileURLs.isEmpty
+                && addedVoiceRecordings.isEmpty
+                && addedCustomAttachments.isEmpty
+        }
     }
 
     private func composerInputSnapshot() -> ComposerInputSnapshot {
@@ -998,6 +1008,25 @@ open class MessageComposerViewModel: ObservableObject {
         viewOnceChosen = snapshot.viewOnceChosen
         noScreenshotsChosen = snapshot.noScreenshotsChosen
         invisibleInkChosen = snapshot.invisibleInkChosen
+    }
+
+    // MARK: - Poppin: the draft as one value, for a screen that is built anew (2026-12-23)
+
+    /// What the field holds now, as one value: its words with their styles and mentions, its
+    /// photos, files and voice notes, and the sender's choices for them. nil while it holds
+    /// nothing. For the app, when the open chat's screen is built anew in another place of
+    /// the view tree (a fold of the iPhone Duo): the new screen's field takes it up with
+    /// `takeUp(_:)`. The composer does not know whether its words are an edit of a sent
+    /// message: the app does, and does not carry those.
+    public func heldDraft() -> ComposerInputSnapshot? {
+        let draft = composerInputSnapshot()
+        return draft.isEmpty ? nil : draft
+    }
+
+    /// Puts a draft that another field of this chat held into this one. Nothing happens
+    /// unless this field is still empty: what was written here since wins.
+    public func takeUp(_ draft: ComposerInputSnapshot) {
+        restoreComposerInput(from: draft)
     }
     
     private func checkPickerSelectionState() {
