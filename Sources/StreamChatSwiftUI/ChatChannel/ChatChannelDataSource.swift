@@ -86,7 +86,7 @@ class ChatChannelDataSource: ChannelDataSource, ChatChannelControllerDelegate {
     weak var delegate: MessagesDataSource?
     
     var messages: LazyCachedMapCollection<ChatMessage> {
-        controller.messages.hidingDeletedAccounts
+        controller.messages.hidingDeletedAccounts.hidingFoldedRows
     }
     
     var hasLoadedAllNextMessages: Bool {
@@ -108,7 +108,7 @@ class ChatChannelDataSource: ChannelDataSource, ChatChannelControllerDelegate {
     ) {
         delegate?.dataSource(
             channelDataSource: self,
-            didUpdateMessages: channelController.messages.hidingDeletedAccounts,
+            didUpdateMessages: channelController.messages.hidingDeletedAccounts.hidingFoldedRows,
             changes: changes
         )
     }
@@ -245,5 +245,25 @@ public extension LazyCachedMapCollection where Element == ChatMessage {
     /// `ChatChannelController.messages` (the event thread) alike.
     var hidingDeletedAccounts: LazyCachedMapCollection<ChatMessage> {
         LazyCachedMapCollection(elements: filter { !$0.isFromDeletedAccount })
+    }
+}
+
+/// Poppin (2026-12-25): rows the app folds away. A trip nine people joined drew nine slim lines
+/// under its card; the app keeps the newest and says which of the others draw no row. The gate
+/// stands in the data, beside the deleted accounts' one, so the list works out every run, name,
+/// face and date without them. A row drawn with no height would still count in a run: the room
+/// for a sender's name and the seat of a face are worked out from the rows the list holds.
+public enum ChatRowFolds {
+    /// Asked with the channel's messages, newest first: the ids that draw no row. The app sets
+    /// it once; it is called on the main thread. Nil, or an empty answer, changes nothing.
+    public static var folded: ((LazyCachedMapCollection<ChatMessage>) -> Set<String>)?
+}
+
+extension LazyCachedMapCollection where Element == ChatMessage {
+    /// The channel's list without the rows the app folds away (`ChatRowFolds`). The channel's
+    /// own list only: a reply thread and the app's other readers of the messages fold nothing.
+    var hidingFoldedRows: LazyCachedMapCollection<ChatMessage> {
+        guard let folded = ChatRowFolds.folded?(self), !folded.isEmpty else { return self }
+        return LazyCachedMapCollection(elements: filter { !folded.contains($0.id) })
     }
 }

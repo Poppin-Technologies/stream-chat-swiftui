@@ -548,6 +548,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
                     self.quotedMessage = quoted
                 }
                 .store(in: &cancellables)
+
+            // Poppin (2026-12-25): the app folded rows away or brought them back with no change
+            // of the channel's messages (`ChatRowFolds`).
+            NotificationCenter.default.publisher(for: .chatRowFoldsChanged)
+                .compactMap { $0.object as? String }
+                .receive(on: DispatchQueue.main)
+                .sink { [weak self] id in
+                    guard let self, id.lowercased() == self.channelController.cid.id.lowercased() else { return }
+                    self.showRowsAgain()
+                }
+                .store(in: &cancellables)
         }
 
         NotificationCenter.default.addObserver(
@@ -995,6 +1006,21 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             holdRowInSight()
         }
         show(messages, changes: changes)
+    }
+
+    /// Poppin (2026-12-25): the app's folds changed (`ChatRowFolds`): the channel's messages are
+    /// the same and its rows are not. Through the same door as a change of the messages, and
+    /// with its two waits: a chat that is away reads the folds when it is back, and rows held
+    /// back while the list moves are shown once it rests. Both read the folds anew.
+    private func showRowsAgain() {
+        if !isActive {
+            missedWhileAway = true
+            return
+        }
+        if holdsRowsBack() {
+            return
+        }
+        show(channelDataSource.messages, changes: [], animation: .notAnimated)
     }
 
     /// Poppin: rows that join under the viewer's place while the list is moved throw it ahead
@@ -2200,4 +2226,8 @@ public extension Notification.Name {
     /// is the message to reply to as the quote it shall be: marked with the part of it the
     /// reply points at (`ChatMessage.quotingChecklistTask`, 2026-11-22).
     static let chatReplyRequested = Notification.Name("poppin.chat.replyRequested")
+    /// Poppin (2026-12-25): the app posts it when a channel's folds (`ChatRowFolds`) changed with
+    /// no change of its messages, with the channel's id (`ChannelId.id`, in any case) as the
+    /// object: that channel's model shows its rows again.
+    static let chatRowFoldsChanged = Notification.Name("poppin.chat.rowFoldsChanged")
 }
