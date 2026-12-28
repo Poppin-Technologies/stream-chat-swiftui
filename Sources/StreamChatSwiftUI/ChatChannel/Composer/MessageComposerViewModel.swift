@@ -142,10 +142,12 @@ open class MessageComposerViewModel: ObservableObject {
 
     /// Poppin (2026-12-27): the screen effect the next send carries ("Send with Effect", after
     /// Apple Messages), by name: "fireworks". The app sets it right before it calls
-    /// `sendMessage`, and that one send takes it. Only for a server that names
-    /// `ChatClient.screenEffectFeature`, and only a new message of words in the channel carries
-    /// it: a voice note, a reply in a thread and an edit go out without one (an edit keeps its
-    /// message's own, in the chat engine).
+    /// `sendMessage`, and that one send takes it: a new message of the channel, a reply in a
+    /// thread or a voice note (2026-12-28). Only for a server that names
+    /// `ChatClient.screenEffectFeature`; on a message with no text (a photo, a voice note) the
+    /// chat engine leaves it out unless the server takes one there
+    /// (`ChatScreenEffect.sendable`). An edit goes out without one and keeps its message's own,
+    /// in the chat engine.
     public var sendScreenEffect: String?
 
     /// Puts a message's words into the field for an edit, with their styles. The words as
@@ -419,7 +421,10 @@ open class MessageComposerViewModel: ObservableObject {
         // server refuses voice + text) and never consumes the typed draft or the composer chips.
         if let pending = voiceRecordingToSend {
             voiceRecordingToSend = nil
-            sendVoiceNote(pending, quotedMessage: quotedMessage, isSilent: isSilent, skipPush: skipPush, extraData: extraData, completion: completion)
+            sendVoiceNote(
+                pending, quotedMessage: quotedMessage, isSilent: isSilent, skipPush: skipPush, extraData: extraData,
+                screenEffect: pickedEffect, completion: completion
+            )
             return
         }
         
@@ -507,6 +512,7 @@ open class MessageComposerViewModel: ObservableObject {
                     mediaChoices: mediaChoices,
                     textStyles: sentStyles,
                     textSizePercent: slidSize,
+                    screenEffect: pickedEffect,
                     quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
                 ) { [weak self] in
                     switch $0 {
@@ -559,6 +565,7 @@ open class MessageComposerViewModel: ObservableObject {
         isSilent: Bool,
         skipPush: Bool,
         extraData: [String: RawJSON],
+        screenEffect: String?,
         completion: @escaping () -> Void
     ) {
         _ = pending.recording.url.startAccessingSecurityScopedResource()
@@ -594,6 +601,7 @@ open class MessageComposerViewModel: ObservableObject {
                 skipPush: skipPush,
                 skipEnrichUrl: false,
                 extraData: extraData,
+                screenEffect: screenEffect,
                 quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
             ) { [weak self] in
                 switch $0 {
@@ -615,6 +623,7 @@ open class MessageComposerViewModel: ObservableObject {
                 skipPush: skipPush,
                 skipEnrichUrl: false,
                 extraData: extraData,
+                screenEffect: screenEffect,
                 quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
             ) { [weak self] in
                 switch $0 {
