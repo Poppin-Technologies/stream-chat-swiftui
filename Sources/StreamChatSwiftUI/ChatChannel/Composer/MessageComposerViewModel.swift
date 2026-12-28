@@ -140,6 +140,14 @@ open class MessageComposerViewModel: ObservableObject {
     /// the send it ends in carries.
     public let textSize = ComposerTextSizeBridge()
 
+    /// Poppin (2026-12-27): the screen effect the next send carries ("Send with Effect", after
+    /// Apple Messages), by name: "fireworks". The app sets it right before it calls
+    /// `sendMessage`, and that one send takes it. Only for a server that names
+    /// `ChatClient.screenEffectFeature`, and only a new message of words in the channel carries
+    /// it: a voice note, a reply in a thread and an edit go out without one (an edit keeps its
+    /// message's own, in the chat engine).
+    public var sendScreenEffect: String?
+
     /// Puts a message's words into the field for an edit, with their styles. The words as
     /// written: a message's `text` blocks the ones in Invisible Ink out.
     public func fillText(for message: ChatMessage?) {
@@ -402,6 +410,10 @@ open class MessageComposerViewModel: ObservableObject {
         // Poppin (2026-12-09): the size a slide from the send arrow set for THIS send. Taken
         // first, so no way out of this function leaves it behind for a later message.
         let slidSize = textSize.takePending()
+        // Poppin (2026-12-27): the screen effect picked for THIS send, taken first for the same
+        // reason.
+        let pickedEffect = sendScreenEffect
+        sendScreenEffect = nil
 
         // Poppin: a reviewed voice note goes out alone (one voice attachment, empty text; the
         // server refuses voice + text) and never consumes the typed draft or the composer chips.
@@ -519,6 +531,7 @@ open class MessageComposerViewModel: ObservableObject {
                     mediaChoices: mediaChoices,
                     textStyles: sentStyles,
                     textSizePercent: slidSize,
+                    screenEffect: pickedEffect,
                     quotedChecklistTaskId: quotedMessage?.quotedChecklistTask?.id
                 ) { [weak self] in
                     switch $0 {
