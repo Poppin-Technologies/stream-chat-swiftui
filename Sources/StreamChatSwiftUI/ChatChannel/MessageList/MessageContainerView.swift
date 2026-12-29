@@ -263,14 +263,14 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
     private var bubble: some View {
         messageViewWithOverlays
         .onTapGesture(count: 2) {
-          if messageListConfig.doubleTapOverlayEnabled {
+          if messageListConfig.doubleTapOverlayEnabled, takesHold {
             handleGestureForMessage(showsMessageActions: true)
           }
         }
         // Poppin (2026-12-09): the list's own hold (`ChatHoldGesture`), not SwiftUI's: that one
         // rang only when the finger lifted on a pushed screen, which the chat is.
         .chatHold {
-          if !message.isDeleted {
+          if takesHold {
             handleGestureForMessage(showsMessageActions: true)
           }
         }
@@ -674,6 +674,14 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
         withAnimation(.interpolatingSpring(stiffness: 170, damping: 20)) {
             self.offsetX = value
         }
+    }
+
+    /// Whether a hold or a double tap opens this message's menu. A deleted message has none.
+    /// One exception (2026-12-29): the line "Opened" of a View Once photo or video the app
+    /// still holds something for (`openedLineTakesHold`). Read at the touch, never by `body`.
+    /// Until then a double tap opened a menu on every deleted line, the hold on none.
+    private var takesHold: Bool {
+        !message.isDeleted || message.openedLineTakesHold
     }
 
     private func handleGestureForMessage(

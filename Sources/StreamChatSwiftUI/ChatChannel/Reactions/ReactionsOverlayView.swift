@@ -172,7 +172,10 @@ public struct ReactionsOverlayView<Factory: ViewFactory>: View {
                         x: messageOriginX(proxy: reader)
                     )
                     .overlay(
-                        (channel.config.reactionsEnabled && !messageDisplayInfo.message.isBounced) ?
+                        // Poppin (2026-12-29): no emoji row over a deleted message. One can be
+                        // held now, the line "Opened" (`openedLineTakesHold`): it takes a menu,
+                        // never a reaction.
+                        (channel.config.reactionsEnabled && !messageDisplayInfo.message.isBounced && !messageDisplayInfo.message.isDeleted) ?
                             factory.makeReactionsContentView(
                                 message: viewModel.message,
                                 contentRect: heldFrame,

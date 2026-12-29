@@ -31,6 +31,12 @@ public enum ChatMediaProtection {
     /// Invisible Ink button is a third of the same size and takes half of this again
     /// (`MessageComposerViewModel.choiceButtonsRoom`).
     public static var choiceButtonsWidth: CGFloat = 0
+
+    /// Whether the line "Opened" this message became takes a hold (2026-12-29). An opened View
+    /// Once photo or video is a deleted message, and a deleted message takes none. The app
+    /// says yes where it still holds something for the line (the sender's own copy on this
+    /// phone, for Save to Photos) and supplies that line's menu. As it stands no line does.
+    public static var openedLineTakesHold: (ChatMessage) -> Bool = { _ in false }
 }
 
 public extension ChatMessage {
@@ -47,6 +53,10 @@ public extension ChatMessage {
     /// blurred under dust until its reader taps it (`InkMediaGate`), its sender's own list
     /// too. A cover only, so the sealed card wins where a message carries both.
     var mediaIsUnderInk: Bool { hidesMediaUnderInk && !mediaIsSealed }
+
+    /// The line "Opened" this message became takes a hold: the app holds something for it
+    /// (`ChatMediaProtection.openedLineTakesHold`). Asked at the hold, never while a list draws.
+    var openedLineTakesHold: Bool { openedMedia != nil && ChatMediaProtection.openedLineTakesHold(self) }
 }
 
 extension View {
