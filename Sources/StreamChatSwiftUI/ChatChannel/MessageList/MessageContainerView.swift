@@ -199,7 +199,10 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                   Group {
                     if #available(iOS 13.0, *) {
                       offsetX > 0 ?
-                      TopLeftView {
+                      // Poppin: the reply sign stands at the middle of the bubble's height, at its leading
+                      // edge, not at its top (Jackie, 2026-12-29: "the icon should be center not top left").
+                      // The overlay centers this row. It was a `TopLeftView`.
+                      HStack(spacing: 0) {
                         Image(systemName: "arrowshape.turn.up.left.fill")
                           .resizable()
                           .scaledToFit()
@@ -208,6 +211,7 @@ public struct MessageContainerView<Factory: ViewFactory>: View {
                           .padding(8)
                           .background(Color(colors.textLowEmphasis))
                           .clipShape(Circle())
+                        Spacer(minLength: 0)
                       }
                       .offset(x: max(-58, -1 * offsetX))
                       .animation(.spring(response: 0.3, dampingFraction: 1.2), value: offsetX)
