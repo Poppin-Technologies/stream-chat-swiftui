@@ -13,6 +13,9 @@ public struct VideoAttachmentsContainer<Factory: ViewFactory>: View {
     var factory: Factory
     let message: ChatMessage
     let width: CGFloat
+    /// Whether this is the last bubble of its sender's run: the words under the video carry the
+    /// tail then.
+    var isFirst: Bool = true
     @Binding var scrolledId: String?
 
     public var body: some View {
@@ -27,9 +30,11 @@ public struct VideoAttachmentsContainer<Factory: ViewFactory>: View {
         .accessibilityIdentifier("VideoAttachmentsContainer")
     }
 
+    /// Poppin (2026-12-29): the video stands alone and its words under it in a bubble of their
+    /// own (`MediaWords`), as a photo's do. A quote drawn inside a bubble goes with the words.
     private var bubble: some View {
-        VStack(spacing: 0) {
-            if let quotedMessage = utils.messageCachingUtils.quotedMessage(for: message) {
+        VStack(alignment: message.isSentByCurrentUser ? .trailing : .leading, spacing: MediaWordsLayout.gap) {
+            if message.text.isEmpty, let quotedMessage = utils.messageCachingUtils.quotedMessage(for: message) {
                 VStack {
                     factory.makeQuotedMessageView(
                         quotedMessage: quotedMessage,
@@ -59,21 +64,9 @@ public struct VideoAttachmentsContainer<Factory: ViewFactory>: View {
             }
 
             if !message.text.isEmpty {
-                AttachmentTextView(message: message, factory: factory)
-                    .frame(width: width)
+                MediaWords(factory: factory, message: message, isFirst: isFirst, width: width, scrolledId: $scrolledId)
             }
         }
-        .if(!message.text.isEmpty, transform: { view in
-            view.modifier(
-                factory.makeMessageViewModifier(
-                    for: MessageModifierInfo(
-                        message: message,
-                        isFirst: true,
-                        cornerRadius: 24
-                    )
-                )
-            )
-        })
     }
 }
 

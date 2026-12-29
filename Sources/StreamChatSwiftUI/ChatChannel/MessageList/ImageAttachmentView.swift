@@ -103,24 +103,36 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
         viewer = PhotoViewerStart(index: index, grid: grid)
     }
 
-    private var bubbleBody: some View {
-        VStack(
-            alignment: message.alignmentInBubble,
-            spacing: 0
-        ) {
-            if let quotedMessage = utils.messageCachingUtils.quotedMessage(for: message) {
-                factory.makeQuotedMessageView(
-                    quotedMessage: quotedMessage,
-                    fillAvailableSpace: !message.attachmentCounts.isEmpty,
-                    isInComposer: false,
-                    scrolledId: $scrolledId
-                )
-            }
+    /// The original this photo's bubble draws inside itself: only where the message has no words.
+    /// With words it goes into their bubble (`MediaWords`).
+    private var quoteInBubble: ChatMessage? {
+        message.text.isEmpty ? utils.messageCachingUtils.quotedMessage(for: message) : nil
+    }
 
+    /// Whether this view draws the message's words, under the photo in a bubble of their own.
+    /// With a video in the same message they stand once, under the video.
+    private var drawsWords: Bool {
+        !message.text.isEmpty && message.videoAttachments.isEmpty
+    }
+
+    /// Poppin (2026-12-29): the bubble holds the photo alone. Its words stand under it in a
+    /// bubble of their own, as a stack's do (Jackie, of a photo sent with words: "not embeeded
+    /// into the image it should be seperate").
+    private var bubbleBody: some View {
+        VStack(alignment: edge, spacing: MediaWordsLayout.gap) {
             VStack(
                 alignment: message.alignmentInBubble,
                 spacing: 0
             ) {
+                if let quotedMessage = quoteInBubble {
+                    factory.makeQuotedMessageView(
+                        quotedMessage: quotedMessage,
+                        fillAvailableSpace: !message.attachmentCounts.isEmpty,
+                        isInComposer: false,
+                        scrolledId: $scrolledId
+                    )
+                }
+
                 if showsCard {
                     VanishingMediaCard(kind: .photo, width: width, opensOnce: isSealed) {
                         open(0)
@@ -134,20 +146,41 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
                 } else {
                     photoTile
                 }
+            }
+            .modifier(
+                factory.makeMessageViewModifier(
+                    for: MessageModifierInfo(
+                        message: message,
+                        // The tail is the last bubble's: the words', where they stand under it.
+                        isFirst: isFirst && message.videoAttachments.isEmpty && !drawsWords
+                    )
+                )
+            )
 
-                if !message.text.isEmpty {
-                    AttachmentTextView(message: message, factory: factory)
-                        .frame(width: width)
+            if drawsWords {
+                if let room = wordsRoom {
+                    words.frame(maxWidth: room, alignment: Alignment(horizontal: edge, vertical: .center))
+                } else {
+                    words
                 }
             }
         }
-        .modifier(
-            factory.makeMessageViewModifier(
-                for: MessageModifierInfo(
-                    message: message, isFirst: isFirst && message.videoAttachments.isEmpty
-                )
-            )
-        )
+    }
+
+    private var words: some View {
+        MediaWords(factory: factory, message: message, isFirst: isFirst, width: width, scrolledId: $scrolledId)
+    }
+
+    /// The most room the words under ONE photo take: the photo's own width. The row is then as
+    /// wide as its photo, so a reaction and the side buttons stand on the photo and not beside
+    /// longer words (seen 2026-12-29: a heart stood 98 pt off a tall photo). nil where the words
+    /// take the row's room: under a photo narrower than six tenths of the row, whose words would
+    /// stand in a thin column, and where the bubble is as wide as the row anyway.
+    private var wordsRoom: CGFloat? {
+        guard !showsCard, quoteInBubble == nil, message.imageAttachments.count == 1,
+              let fitted = ImageAttachmentView.fittedSize(of: message, in: width),
+              fitted.width >= (width * 0.6).rounded() else { return nil }
+        return fitted.width
     }
 
     /// The photo, or the grid of several, as the bubble holds it.
@@ -155,7 +188,7 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
         ImageAttachmentView(
             message: message,
             width: width,
-            hugsShape: message.text.isEmpty && utils.messageCachingUtils.quotedMessage(for: message) == nil
+            hugsShape: quoteInBubble == nil
         ) { index in
             open(index)
         }
@@ -165,13 +198,13 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
         }
     }
 
-    /// The stack has no bubble. A quote keeps its place above it and a caption gets a bubble of its
-    /// own under it.
+    /// The stack has no bubble. A quote keeps its place above it, and the words get a bubble of
+    /// their own under it (`MediaWords`), which then holds the quote too.
     @ViewBuilder
     private var stackBody: some View {
         if #available(iOS 17.0, *) {
-            VStack(alignment: edge, spacing: 6) {
-                if let quotedMessage = utils.messageCachingUtils.quotedMessage(for: message) {
+            VStack(alignment: edge, spacing: MediaWordsLayout.stackGap) {
+                if let quotedMessage = quoteInBubble {
                     factory.makeQuotedMessageView(
                         quotedMessage: quotedMessage,
                         fillAvailableSpace: false,
@@ -210,16 +243,8 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
                     )
                 }
 
-                if !message.text.isEmpty {
-                    factory.makeMessageText(message: message)
-                        .font(fonts.body)
-                        .standardPadding()
-                        .fixedSize(horizontal: false, vertical: true)
-                        .modifier(
-                            factory.makeMessageViewModifier(
-                                for: MessageModifierInfo(message: message, isFirst: isFirst)
-                            )
-                        )
+                if drawsWords {
+                    MediaWords(factory: factory, message: message, isFirst: isFirst, width: width, scrolledId: $scrolledId)
                 }
             }
             .frame(maxWidth: width, alignment: Alignment(horizontal: edge, vertical: .center))
@@ -231,6 +256,38 @@ public struct ImageAttachmentContainer<Factory: ViewFactory>: View {
 struct PhotoViewerStart: Equatable {
     let index: Int
     let grid: Bool
+}
+
+/// Poppin (2026-12-29): the room between a picture or a video and the words under it.
+enum MediaWordsLayout {
+    /// Under ONE photo or a video: the room between two back to back bubbles of one sender (the
+    /// row's `bubbleBottomGap` in `MessageContainerView`, read off Messages), so the two stand as
+    /// Messages draws a photo and the words sent with it. With more room the words stood nearer
+    /// to the next message than to their own picture (seen 2026-12-29 at 6 pt).
+    static let gap: CGFloat = 1
+    /// Under a stack of photos, which keeps the room its words always had.
+    static let stackGap: CGFloat = 6
+}
+
+/// Poppin (2026-12-29): the words sent with a picture or a video stand under it in a bubble of
+/// their own, drawn exactly as the same words are as a message of their own (Jackie, with a film
+/// of Messages: "not embeeded into the image it should be seperate"). ONE make of it, for a
+/// photo, a stack of photos and a video.
+struct MediaWords<Factory: ViewFactory>: View {
+    let factory: Factory
+    let message: ChatMessage
+    /// Whether these words are the last bubble of their sender's run: they carry the tail then.
+    let isFirst: Bool
+    let width: CGFloat
+    @Binding var scrolledId: String?
+
+    var body: some View {
+        if message.shouldRenderAsJumbomoji {
+            factory.makeEmojiTextView(message: message, scrolledId: $scrolledId, isFirst: isFirst)
+        } else {
+            factory.makeMessageTextView(for: message, isFirst: isFirst, availableWidth: width, scrolledId: $scrolledId)
+        }
+    }
 }
 
 public struct AttachmentTextView<Factory: ViewFactory>: View {
@@ -288,11 +345,17 @@ struct ImageAttachmentView: View {
     private let spacing: CGFloat = 2
     private let maxDisplayedImages = 4
 
+    /// A single photo's own shape in a tile `width` wide. nil while its shape is not known.
+    static func fittedSize(of message: ChatMessage, in width: CGFloat) -> CGSize? {
+        message.imageAttachments.first.flatMap { PhotoShape.ratio(of: $0) }.map {
+            PhotoShape.size(ratio: $0, in: CGSize(width: width, height: (width * 1.25).rounded()))
+        }
+    }
+
     private var singleSize: CGSize {
-        guard let ratio = message.imageAttachments.first.flatMap({ PhotoShape.ratio(of: $0) }) else {
+        guard let fitted = Self.fittedSize(of: message, in: width) else {
             return CGSize(width: width, height: fullHeight)
         }
-        let fitted = PhotoShape.size(ratio: ratio, in: CGSize(width: width, height: (width * 1.25).rounded()))
         return hugsShape ? fitted : CGSize(width: width, height: fitted.height)
     }
 
