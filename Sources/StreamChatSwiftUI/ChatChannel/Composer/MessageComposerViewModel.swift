@@ -39,7 +39,30 @@ open class MessageComposerViewModel: ObservableObject {
                 noScreenshotsChosen = false
                 invisibleInkChosen = false
             }
+            // Poppin (2026-12-29): a picked photo's picture for its bubble is made ahead of the
+            // send (`SentPictures`), so the tap on Send waits for nothing.
+            if messageController == nil {
+                for asset in addedAssets where asset.type == .image {
+                    SentPictures.shared.warm(asset.url)
+                }
+            }
         }
+    }
+
+    /// Poppin (2026-12-29): photos are on their way into the chat (`sendMessage`): the draft
+    /// stands until their bubble does, and a second tap on Send must not send it twice.
+    private(set) var photosLeaving = false
+    /// Which send of photos `photosLeaving` stands for: an answer or a timer of an earlier one
+    /// leaves a later one alone.
+    private var photoSendCount = 0
+
+    /// Poppin (2026-12-29): the files of a draft that is photos, with or without words, and
+    /// nothing else. Such a send stands in the chat at once.
+    private var photoFilesOfDraft: [URL]? {
+        guard !addedAssets.isEmpty, addedAssets.allSatisfy({ $0.type == .image }),
+              addedFileURLs.isEmpty, addedVoiceRecordings.isEmpty, addedCustomAttachments.isEmpty
+        else { return nil }
+        return addedAssets.map(\.url)
     }
 
     /// Poppin (2026-11-21): View Once and No Screenshots, the sender's two choices for the
@@ -427,6 +450,12 @@ open class MessageComposerViewModel: ObservableObject {
             )
             return
         }
+
+        // Poppin (2026-12-29): photos are leaving for the chat and their draft still stands for
+        // a moment: a second tap must not send it twice. Below what a call takes (the size, the
+        // effect, a reviewed voice note), so a call that stops here leaves nothing behind for a
+        // later message.
+        guard !photosLeaving else { return }
         
         if let composerCommand = composerCommand, composerCommand.id != "instantCommands" {
             commandsHandler.executeOnMessageSent(
@@ -524,6 +553,76 @@ open class MessageComposerViewModel: ObservableObject {
                         self?.errorShown = true
                     }
                 }
+            } else if let files = photoFilesOfDraft {
+                // Poppin (2026-12-29): photos stand in the chat at once, like Messages
+                // (`SentPictures`). Their pictures are made first, off the main thread (ready
+                // already when the photo was picked a moment ago), then the engine puts the
+                // message in and the text box lets go of the draft with the motion the bubble
+                // rides in on, so the chat does not drop first. A failure leaves the draft as
+                // it stands (the size and the effect picked for this send are spent, as on the
+                // road below).
+                photosLeaving = true
+                photoSendCount += 1
+                let send = photoSendCount
+                let words = messageText
+                let quotedId = quotedMessage?.id
+                let quotedTaskId = quotedMessage?.quotedChecklistTask?.id
+                // The chat's own controller, not through this view model: a chat closed in the
+                // same moment still sends what was tapped.
+                let controller = channelController
+                // An engine that cannot make the bubble stand uploads first and answers seconds
+                // later (a full phone). The text box does not wait for that: after half a second
+                // it is let go as on the road below, and a failure brings the draft back.
+                var letGoEarly = false
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+                    guard let self, self.photosLeaving, self.photoSendCount == send else { return }
+                    letGoEarly = true
+                    self.photosLeaving = false
+                    self.clearInputData()
+                }
+                SentPictures.shared.make(for: files) { [weak self] in
+                    controller.createNewMessage(
+                        text: words,
+                        isSilent: isSilent,
+                        attachments: attachments,
+                        mentionedUserIds: mentionedUserIds,
+                        quotedMessageId: quotedId,
+                        skipPush: skipPush,
+                        skipEnrichUrl: skipEnrichUrl,
+                        extraData: extraData,
+                        mediaChoices: mediaChoices,
+                        textStyles: sentStyles,
+                        textSizePercent: slidSize,
+                        screenEffect: pickedEffect,
+                        quotedChecklistTaskId: quotedTaskId,
+                        photosStandAtOnce: true
+                    ) { [weak self] result in
+                        let stillLeaving = self.map { $0.photosLeaving && $0.photoSendCount == send } ?? false
+                        switch result {
+                        case .success:
+                            if let self, stillLeaving {
+                                self.photosLeaving = false
+                                // The card's own fold is flipped plain (`settleFieldExpansion`):
+                                // inside an animation it snaps shut in one frame.
+                                withAnimation(self.fieldExpanded && !self.fieldFocused ? nil : ArrivalRide.motion) {
+                                    self.clearInputData()
+                                }
+                            }
+                            self?.analyticsAction("send_chat", data)
+                            completion()
+                        case .failure:
+                            guard let self else { return }
+                            if stillLeaving {
+                                self.photosLeaving = false
+                                self.textSize.showNormal()
+                            } else if letGoEarly {
+                                self.restoreComposerInput(from: inputSnapshot)
+                            }
+                            self.errorShown = true
+                        }
+                    }
+                }
+                return
             } else {
                 channelController.createNewMessage(
                     text: messageText,
@@ -1041,6 +1140,8 @@ open class MessageComposerViewModel: ObservableObject {
     /// `takeUp(_:)`. The composer does not know whether its words are an edit of a sent
     /// message: the app does, and does not carry those.
     public func heldDraft() -> ComposerInputSnapshot? {
+        // Poppin (2026-12-29): photos that are leaving for the chat are no draft any more.
+        guard !photosLeaving else { return nil }
         let draft = composerInputSnapshot()
         return draft.isEmpty ? nil : draft
     }

@@ -232,7 +232,9 @@ public extension MessageComposerViewModel {
         // A send that took no draft leaves no size behind for a later message, and the draft
         // it left in the field is normal again.
         textSize.pending = nil
-        if !text.isEmpty {
+        // Poppin (2026-12-29): photos that are leaving keep their words in the field for a
+        // moment (`sendMessage`): that draft was taken, and stays as it was sized.
+        if !text.isEmpty, !photosLeaving {
             textSize.showNormal()
         }
     }

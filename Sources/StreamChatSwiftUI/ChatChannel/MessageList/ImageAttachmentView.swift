@@ -507,8 +507,11 @@ struct LazyLoadingImage: View {
     var opensInViewer = false
 
     var body: some View {
+        // Poppin (2026-12-29): a picture the viewer just sent is drawn in the tile's first frame,
+        // from the shelf, whatever address its message names for it by now (`SentPictures`).
+        let shown = image ?? SentPictures.shared.picture(at: source)
         ZStack {
-            if let image = image {
+            if let image = shown {
                 imageView(for: image)
                 if let imageTapped = imageTapped {
                     // NOTE: needed because of bug with SwiftUI.
@@ -540,12 +543,19 @@ struct LazyLoadingImage: View {
         .background(
             Group {
                 if imageTapped != nil || opensInViewer {
-                    ViewerAnchor(address: source, picture: image)
+                    ViewerAnchor(address: source, picture: shown)
                 }
             }
         )
         .onAppear {
             if image != nil {
+                return
+            }
+            // Poppin (2026-12-29): the shelf's picture is this tile's own from here on. Nothing
+            // is loaded, so no second picture takes its place.
+            if let sent = SentPictures.shared.picture(at: source) {
+                image = sent
+                onImageLoaded(sent)
                 return
             }
 
@@ -558,6 +568,9 @@ struct LazyLoadingImage: View {
                     switch result {
                     case let .success(image):
                         self.image = image
+                        // Poppin (2026-12-29): a waiting send put back after a restart is drawn
+                        // from its file: the same picture stands on once it is uploaded.
+                        SentPictures.shared.hold(image, at: source)
                         onImageLoaded(image)
                     case let .failure(error):
                         self.error = error
