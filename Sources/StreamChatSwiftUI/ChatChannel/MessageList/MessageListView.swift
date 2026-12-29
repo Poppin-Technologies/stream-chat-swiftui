@@ -351,6 +351,10 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                           // the hold by a row (`ChatChannelViewModel.holdPlaceByHand`).
                           .modifier(RowPlace(sight: sight, space: scrollAreaId, moved: rowMoved(message)))
                           .flippedUpsideDown()
+                          // Poppin (2026-12-29): the viewer's own new message comes in from the side
+                          // of the text box, with the conversation (`ArrivalRide`). Every other row
+                          // keeps the fade a row always had.
+                          .transition(message.id == viewModel.arrivingRowId ? ArrivalRide.entrance : .opacity)
 
                         }
                         .id(listId)

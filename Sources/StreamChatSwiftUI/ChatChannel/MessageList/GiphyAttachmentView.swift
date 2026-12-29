@@ -56,6 +56,11 @@ public struct GiphyAttachmentView<Factory: ViewFactory>: View {
                 onLoaded: giphyAspectRatio == nil ? { size in learnShape(from: size) } : nil
             )
             .frame(maxWidth: shownWidth)
+            // Poppin (2026-12-29): where the viewer's GIF comes from and goes back to.
+            .background(ViewerAnchor(
+                address: message.giphyAttachments[0].previewURL,
+                shape: CGSize(width: shownAspectRatio, height: 1)
+            ))
             .contentShape(Rectangle())
             .onTapGesture {
                 // Not while it is still being sent, and not a draft that still shows its buttons.

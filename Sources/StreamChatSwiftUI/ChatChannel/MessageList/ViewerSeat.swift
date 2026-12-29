@@ -13,6 +13,9 @@ final class ViewerSeat: ObservableObject {
     struct Opened: Identifiable {
         let id = UUID()
         let viewer: AnyView
+        /// Poppin (2026-12-29): the way the viewer comes out of its tile and goes back into it. Nil
+        /// where a cover cannot be see-through: there the system's slide stands in.
+        let flight: ViewerFlight?
     }
 
     @Published var opened: Opened?
@@ -20,18 +23,62 @@ final class ViewerSeat: ObservableObject {
 
     fileprivate func open(_ viewer: AnyView, onClosed: @escaping () -> Void) {
         owed = [onClosed]
-        opened = Opened(viewer: viewer)
+        guard ViewerFlight.isOffered else {
+            opened = Opened(viewer: viewer, flight: nil)
+            return
+        }
+        let flight = ViewerFlight()
+        // Where the tiles stand now, before the keyboard goes and the chat moves with it.
+        flight.placesAtOpen = ViewerAnchors.places()
+        let opening = Opened(viewer: viewer, flight: flight)
+        // The id alone: with the whole of `opening` in it the flight held itself, and with it the
+        // viewer and all the viewer holds.
+        flight.shut = { [weak self, id = opening.id] in self?.shut(id) }
+        // The keyboard goes down by itself, with its own motion. Left up, a cover that comes with
+        // no slide took it away in one frame and put it back in one frame (filmed 2026-12-29).
+        resignFirstResponder()
+        // No slide: the picture itself comes out of its tile.
+        Self.atOnce { opened = opening }
     }
 
     fileprivate func close(then next: (() -> Void)?) {
         if let next { owed.append(next) }
-        opened = nil
+        guard let flight = opened?.flight else {
+            opened = nil
+            return
+        }
+        // The picture goes back first, then the flight shuts the cover.
+        flight.leave()
+    }
+
+    private func shut(_ id: UUID) {
+        guard opened?.id == id else { return }
+        Self.atOnce { opened = nil }
+    }
+
+    /// A cover that comes or goes with a flight does it with no slide of the system's.
+    private static func atOnce(_ change: () -> Void) {
+        var quiet = Transaction()
+        quiet.disablesAnimations = true
+        withTransaction(quiet, change)
     }
 
     fileprivate func closed() {
         let due = owed
         owed = []
         due.forEach { $0() }
+    }
+}
+
+private extension ViewerSeat.Opened {
+    /// What the cover holds: the viewer over the black of its flight, or the viewer alone.
+    @ViewBuilder
+    var stage: some View {
+        if let flight {
+            ViewerStage(viewer: viewer, flight: flight)
+        } else {
+            viewer
+        }
     }
 }
 
@@ -88,7 +135,7 @@ private struct ViewerHome: ViewModifier {
     func body(content: Content) -> some View {
         content
             .environment(\.viewerSeat, seat)
-            .fullScreenCover(item: $seat.opened, onDismiss: seat.closed) { $0.viewer }
+            .fullScreenCover(item: $seat.opened, onDismiss: seat.closed) { $0.stage }
     }
 }
 
@@ -104,7 +151,7 @@ private struct ViewerOpener<Item: Equatable, Viewer: View>: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .fullScreenCover(item: $own.opened, onDismiss: own.closed) { $0.viewer }
+            .fullScreenCover(item: $own.opened, onDismiss: own.closed) { $0.stage }
             .onChange(of: item) { asked in
                 guard asked != rest else { return }
                 item = rest

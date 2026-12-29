@@ -11,9 +11,15 @@ import SwiftUI
 /// with its menu, the grid button and Done, Share bottom left, the reactions in the middle, Reply
 /// bottom right, all over the picture (2026-12-17), a pull down closes. The grid is the viewer's
 /// second face (`GridPhotosView`), not a sheet on top of it. A GIF, a sticker and a video open in it too.
+///
+/// Poppin (2026-12-29, Jackie: "open and close smooth ... when open show just image and tap on image to
+/// show top and bottom navbar"): opened from a chat's row it comes out of its tile and goes back into
+/// it (`ViewerFlight`), and it opens with no bar on the picture. The picture follows a pull down.
 public struct GalleryView: View {
 
-    @Environment(\.presentationMode) var presentationMode
+    /// The flight of the cover this viewer stands in. Nil outside a chat's rows: the viewer then
+    /// paints its own black, opens with its bars and closes under the system's slide.
+    @Environment(\.viewerFlight) private var flight
 
     @Injected(\.colors) private var colors
     @Injected(\.fonts) private var fonts
@@ -60,8 +66,9 @@ public struct GalleryView: View {
     @State private var gridShown: Bool
     /// The grid was opened from the chat ("8 Photos"): its back arrow closes the viewer.
     @State private var gridBackCloses: Bool
-    /// The bars over the picture.
-    @State private var barsShown = true
+    /// The bars over the picture, once a tap has said so. Until then a viewer that flew out of its
+    /// tile shows the picture alone, and every other one its bars.
+    @State private var barsAsked: Bool?
     /// The room over the top bar, as it was with the clock showing. On a phone with a home button the
     /// clock's bar is that room, and it does not come back with the clock while the viewer is up.
     @State private var topRoom: CGFloat = 0
@@ -162,9 +169,14 @@ public struct GalleryView: View {
         return viewer
     }
 
+    private var barsShown: Bool { barsAsked ?? (flight == nil) }
+
     public var body: some View {
         ZStack {
-            Color.black.ignoresSafeArea()
+            // With a flight the black is the cover's own layer, which fades (`ViewerStage`).
+            if flight == nil {
+                Color.black.ignoresSafeArea()
+            }
 
             if gridShown {
                 GridPhotosView(
@@ -198,16 +210,23 @@ public struct GalleryView: View {
     /// covers a tall photo.
     private var viewer: some View {
         ZStack {
-            // The pager is never moved or scaled as a whole (law 2026-11-20): the pull down is a
-            // gesture only.
+            // The pager is never moved or scaled as a whole (law 2026-11-20): a pull down and a flight
+            // move the one page's own scroll view (`ZoomableScrollView`).
             TabView(selection: $selected) {
                 ForEach(0..<sources.count, id: \.self) { index in
-                    ZoomableScrollView {
-                        barsShown.toggle()
-                    } content: {
+                    ZoomableScrollView(
+                        onTap: { barsAsked = !barsShown },
+                        ride: ViewerRide(
+                            address: sources[index],
+                            flight: flight,
+                            isCurrent: index == selected,
+                            onPull: { barsAsked = false },
+                            onPulledAway: { isShown = false }
+                        )
+                    ) {
                         page(index)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.black)
+                            .background(flight == nil ? Color.black : Color.clear)
                     }
                     // The pager lays a page out inside the clock's and the home bar's room, whatever
                     // the pager itself ignores: each page says it for itself.
@@ -217,14 +236,7 @@ public struct GalleryView: View {
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
             .ignoresSafeArea()
-            .background(Color.black)
-            .gesture(
-                DragGesture().onEnded { value in
-                    if value.location.y - value.startLocation.y > 100 {
-                        presentationMode.wrappedValue.dismiss()
-                    }
-                }
-            )
+            .background(flight == nil ? Color.black : Color.clear)
 
             if reactionsShown {
                 // The picture steps back behind the row of reactions, and a tap beside the row closes it.
@@ -257,6 +269,8 @@ public struct GalleryView: View {
             .opacity(barsShown ? 1 : 0)
             .allowsHitTesting(barsShown)
             .animation(.easeOut(duration: 0.2), value: barsShown)
+            // They go as the picture starts back to its tile.
+            .modifier(FadesAsViewerLeaves(flight: flight))
         }
         .animation(.easeOut(duration: 0.2), value: reactionsShown)
         .statusBar(hidden: !barsShown)
@@ -284,9 +298,17 @@ public struct GalleryView: View {
             if let player {
                 GalleryVideo(video: player, poster: poster)
                     .onReceive(player.$bytes) { documents[0]?.detail = videoDetail(bytes: $0) }
+            } else if let poster {
+                // The first moment, before the player is made: what flies out of the tile is its picture.
+                Image(uiImage: poster)
+                    .resizable()
+                    .scaledToFit()
             }
         } else {
-            GalleryPicture(source: sources[index]) { picture in
+            GalleryPicture(
+                source: sources[index],
+                standIn: ViewerAnchors.anchor(for: sources[index])?.picture
+            ) { picture in
                 guard !isSealed, documents[index] == nil else { return }
                 drawn[index] = picture
                 if index == selected { writeFile(of: index) }
@@ -295,6 +317,8 @@ public struct GalleryView: View {
     }
 
     private func open() {
+        // A viewer that opens with no bars opens with no clock either.
+        if !barsShown { GalleryClock.hide(true) }
         GalleryFile.sweep(keeping: folder)
         guard let video, player == nil else { return }
         let kept = ChatFileStore.shared.keptCopy(of: video.videoURL, named: videoName(video))
@@ -624,6 +648,10 @@ private struct SavedFile: Identifiable {
 /// photo stood 199 of 430 pt wide), and a second, nearly invisible one behind it.
 private struct GalleryPicture: View {
     let source: URL
+    /// Poppin (2026-12-29): the picture as its tile in the chat draws it. It stands, at the same place
+    /// and in the same shape, until the sharp one is loaded: what flies out of the tile is a picture,
+    /// never a spinner.
+    var standIn: UIImage?
     /// The loaded picture, for the file behind the title's menu and Share.
     let onLoaded: (ImageContainer) -> Void
 
@@ -635,6 +663,10 @@ private struct GalleryPicture: View {
             if let container = state.imageContainer {
                 NukeImage(container, resizingMode: .aspectFit)
                     .aspectRatio(container.image.size, contentMode: .fit)
+            } else if let standIn {
+                Image(uiImage: standIn)
+                    .resizable()
+                    .aspectRatio(standIn.size, contentMode: .fit)
             } else if state.error != nil {
                 Image(systemName: "photo")
                     .font(.system(size: 34, weight: .light))
@@ -653,6 +685,11 @@ private struct GalleryPicture: View {
             )
         ])
         .priority(.high)
+        // Poppin (2026-12-29): the sharp picture takes the stand-in's place in one frame. The loader
+        // shows what it loaded inside an animation, and two pictures that fade through each other
+        // over black read as one picture that dims: measured on the first build, a quarter darker
+        // for 0.4 s right as the picture lands.
+        .transaction { if standIn != nil { $0.animation = nil } }
     }
 }
 

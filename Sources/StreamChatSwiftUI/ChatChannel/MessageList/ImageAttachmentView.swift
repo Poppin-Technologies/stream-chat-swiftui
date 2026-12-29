@@ -502,6 +502,9 @@ struct LazyLoadingImage: View {
     var imageTapped: ((Int) -> Void)? = nil
     var index: Int?
     var onImageLoaded: (UIImage) -> Void = { _ in /* Default implementation. */ }
+    /// Poppin (2026-12-29): the tile opens in the viewer although something else takes its tap (a
+    /// photo of the stack), so the viewer finds it too.
+    var opensInViewer = false
 
     var body: some View {
         ZStack {
@@ -532,6 +535,15 @@ struct LazyLoadingImage: View {
                 }
             }
         }
+        // Poppin (2026-12-29): where the viewer's picture comes from and goes back to. Behind the
+        // tile, so it changes nothing of its room.
+        .background(
+            Group {
+                if imageTapped != nil || opensInViewer {
+                    ViewerAnchor(address: source, picture: image)
+                }
+            }
+        )
         .onAppear {
             if image != nil {
                 return

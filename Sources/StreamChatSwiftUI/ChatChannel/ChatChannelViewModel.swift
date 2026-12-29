@@ -299,6 +299,13 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         }
     }
 
+    /// Poppin (2026-12-29): the viewer's own message that rides in with the conversation right now
+    /// (`ArrivalRide`). Its row reads this once, as it is put into the list. Not published: it is
+    /// set in the same pass that shows the message.
+    public private(set) var arrivingRowId: MessageId?
+    /// A pass with no motion came while that row was on its way and waits for the ride's end.
+    private var rideHeldAPass = false
+
     /// Tells whether the message list is being moved: a finger is on it, or it still runs on
     /// after one (`ScrollMotionProbe` finds the scroll view that draws the list). Nil until
     /// that scroll view was found: rows then join at once.
@@ -1058,11 +1065,37 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         } else {
             let animationState = animation ?? shouldAnimate(changes: changes)
             if animationState == .animated {
-                withAnimation {
-                    self.messages = messages
-                    objectWillChange.send()
+                // Poppin (2026-12-29): the viewer's own message that just left the text box rides
+                // in with the conversation (`ArrivalRide`).
+                if let arrival = ArrivalRide.arrival(in: changes, listStandsAtNewest: atNewestMessage) {
+                    arrivingRowId = arrival
+                    withTransaction(Transaction(animation: ArrivalRide.motion)) {
+                        self.messages = messages
+                        objectWillChange.send()
+                    }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + ArrivalRide.seconds + 0.05) { [weak self] in
+                        guard let self, self.arrivingRowId == arrival else { return }
+                        self.arrivingRowId = nil
+                        if self.rideHeldAPass {
+                            self.rideHeldAPass = false
+                            self.showRowsAgain()
+                        }
+                    }
+                } else {
+                    withAnimation {
+                        self.messages = messages
+                        objectWillChange.send()
+                    }
                 }
             } else if animationState == .notAnimated {
+                // Poppin (2026-12-29): not while the viewer's own message rides in. The server's
+                // answer to a send comes within that third of a second on a good network and gives
+                // the row a new identity, which would stand it at its place in one frame. It is
+                // shown when the ride ends.
+                if arrivingRowId != nil {
+                    rideHeldAPass = true
+                    return
+                }
                 self.messages = messages
             }
         }

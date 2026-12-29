@@ -279,7 +279,7 @@ struct PhotoStackView: View {
     private func card(_ index: Int, size: CGSize, showsUpload: Bool) -> some View {
         let attachment = attachments[index]
         let source = attachment.uploadingState?.localFileURL ?? attachment.imageURL
-        return LazyLoadingImage(source: source, width: size.width, height: size.height)
+        return LazyLoadingImage(source: source, width: size.width, height: size.height, opensInViewer: true)
             .withUploadingStateIndicator(for: showsUpload ? attachment.uploadingState : nil, url: source)
             .frame(width: size.width, height: size.height)
             .clipShape(RoundedRectangle(cornerRadius: Self.cornerRadius, style: .continuous))

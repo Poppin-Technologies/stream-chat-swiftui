@@ -298,6 +298,8 @@ public struct VideoAttachmentContentView: View {
             }
         }
         .frame(width: width, height: width * ratio)
+        // Poppin (2026-12-29): where the viewer's video comes from and goes back to.
+        .background(ViewerAnchor(address: attachment.videoURL, picture: previewImage))
         .cornerRadius(cornerRadius)
     }
 }
