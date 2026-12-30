@@ -21,7 +21,7 @@ final class ViewerSeat: ObservableObject {
     @Published var opened: Opened?
     private var owed: [() -> Void] = []
     /// What a screen outside a chat asks for, as of its last update (`PictureViewerOpener`).
-    fileprivate var asked: (pictures: [URL], selected: Int) = ([], 0)
+    fileprivate var asked: (pictures: [URL], selected: Int, crop: CGFloat?) = ([], 0, nil)
 
     fileprivate func open(_ viewer: AnyView, onClosed: @escaping () -> Void) {
         owed = [onClosed]
@@ -137,8 +137,18 @@ public extension View {
     /// addresses: an event's photos, a flyer. It opens on the picture alone, a tap shows its bars and
     /// a pull down closes it, as a chat's photo does. `isShown` stays set while the viewer stands,
     /// and a screen that takes it back closes the viewer.
-    func opensPictureViewer(isShown: Binding<Bool>, pictures: [URL], selected: Int = 0) -> some View {
-        modifier(PictureViewerOpener(isShown: isShown, pictures: pictures, selected: selected))
+    ///
+    /// Poppin (2026-12-29, his tick "Venue photos too": "It moves to the chat's viewer and keeps its
+    /// cropped pages"): `crop` is the frame a place gave its pictures, by its height over its width
+    /// (a venue's 15 / 16, an organization's 1). Every page then fills that frame, fitted into the
+    /// screen, and a zoom stays inside it. Nil shows each picture whole.
+    func opensPictureViewer(
+        isShown: Binding<Bool>,
+        pictures: [URL],
+        selected: Int = 0,
+        crop: CGFloat? = nil
+    ) -> some View {
+        modifier(PictureViewerOpener(isShown: isShown, pictures: pictures, selected: selected, crop: crop))
     }
 
     /// Poppin (2026-12-29, Jackie's tick "Fly out of the tile": "it flies out of its tile and back
@@ -168,12 +178,13 @@ private struct PictureViewerOpener: ViewModifier {
     @Binding var isShown: Bool
     let pictures: [URL]
     let selected: Int
+    let crop: CGFloat?
 
     func body(content: Content) -> some View {
         // Kept as of this update: `onChange` below runs the closure of the update BEFORE the change,
         // which holds that update's pictures. A screen that names its picture in the same step as it
         // raises the flag opened on none (a scraped event's flyer, seen 2026-12-29).
-        seat.asked = (pictures, selected)
+        seat.asked = (pictures, selected, crop)
         return content
             .fullScreenCover(item: $seat.opened, onDismiss: seat.closed) { $0.stage }
             .onChange(of: isShown) { asked in
@@ -183,7 +194,7 @@ private struct PictureViewerOpener: ViewModifier {
                     return
                 }
                 guard seat.opened == nil else { return }
-                let (pictures, selected) = seat.asked
+                let (pictures, selected, crop) = seat.asked
                 guard !pictures.isEmpty else {
                     // Nothing to show: the flag does not stay up over no viewer.
                     isShown = false
@@ -191,7 +202,7 @@ private struct PictureViewerOpener: ViewModifier {
                 }
                 let exit = ViewerExit(seat: seat)
                 seat.open(
-                    AnyView(GalleryView(pictures: pictures, isShown: exit.isShown, selected: selected)),
+                    AnyView(GalleryView(pictures: pictures, isShown: exit.isShown, selected: selected, crop: crop)),
                     onClosed: { isShown = false }
                 )
             }

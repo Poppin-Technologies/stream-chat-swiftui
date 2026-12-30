@@ -13,6 +13,9 @@ struct ViewerRide {
     var flight: ViewerFlight?
     /// The page is the one on screen.
     var isCurrent = true
+    /// The page's picture fills a frame of its place's own, this high for 1 wide (`GalleryView`'s
+    /// `crop`): the flight lays that frame over the tile. Nil: the picture stands whole on its page.
+    var crop: CGFloat?
     /// A finger has started to pull the picture down.
     var onPull: () -> Void = {}
     /// The pull let go far enough and no flight takes the picture back: the viewer closes itself.
@@ -309,16 +312,18 @@ private struct ZoomableScrollViewImpl<Content: View>: UIViewControllerRepresenta
             }
             let target = view.window == nil ? place : view.convert(place, from: nil)
             // Where the picture stands on the page with the scroll view at rest: fitted into the
-            // page, then zoomed and scrolled.
+            // page, then zoomed and scrolled. A page with a frame of its own shows that frame,
+            // whatever the picture's shape.
+            let shape = ride.crop.map { CGSize(width: 1, height: $0) } ?? tile.pictureShape
             let shown: CGRect
             if hostedView.bounds.width > 0, hostedView.bounds.height > 0 {
-                let fitted = ViewerFlightPath.fitted(tile.pictureShape, in: hostedView.bounds)
+                let fitted = ViewerFlightPath.fitted(shape, in: hostedView.bounds)
                 shown = hostedView.convert(fitted, to: scrollView).offsetBy(
                     dx: scrollView.center.x - scrollView.bounds.midX,
                     dy: scrollView.center.y - scrollView.bounds.midY
                 )
             } else {
-                shown = ViewerFlightPath.fitted(tile.pictureShape, in: view.bounds)
+                shown = ViewerFlightPath.fitted(shape, in: view.bounds)
             }
             return ViewerFlightPath.move(from: shown, onto: target, about: scrollView.center)
         }

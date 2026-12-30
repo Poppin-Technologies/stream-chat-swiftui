@@ -18,6 +18,9 @@ import SwiftUI
 ///
 /// Poppin (2026-12-29, his tick "Other viewers": "so it is uniform"): pictures that stand outside a
 /// chat open in it too, by their addresses (`opensPictureViewer`): an event's photos, a flyer.
+///
+/// Poppin (2026-12-29, his tick "Venue photos too": "It moves to the chat's viewer and keeps its
+/// cropped pages"): a place's photos keep the frame the place gave them (`crop`).
 public struct GalleryView: View {
 
     /// The flight of the cover this viewer stands in. Nil outside a chat's rows: the viewer then
@@ -38,6 +41,9 @@ public struct GalleryView: View {
     /// Poppin (2026-12-29): pictures from outside a chat, by their addresses. No message stands behind
     /// them: no Reply, no reactions and nobody who sent them.
     private var pictures: [URL]?
+    /// Poppin (2026-12-29): the frame of every page, this high for 1 wide, for pictures their place
+    /// framed itself (a venue's 15 / 16, an organization's 1). Nil: each picture whole.
+    private var crop: CGFloat?
     /// Who sent it. Nil for pictures from outside a chat.
     var author: ChatUser?
     @Binding var isShown: Bool
@@ -146,7 +152,7 @@ public struct GalleryView: View {
     }
 
     /// Poppin (2026-12-29): the viewer for pictures that stand outside a chat (`opensPictureViewer`).
-    init(pictures: [URL], isShown: Binding<Bool>, selected: Int) {
+    init(pictures: [URL], isShown: Binding<Bool>, selected: Int, crop: CGFloat? = nil) {
         self.init(
             imageAttachments: [],
             author: nil,
@@ -157,6 +163,8 @@ public struct GalleryView: View {
             onReply: nil
         )
         self.pictures = pictures
+        // A frame has a height: anything else shows the pictures whole.
+        if let crop, crop > 0 { self.crop = crop }
     }
 
     init(
@@ -245,6 +253,7 @@ public struct GalleryView: View {
                             address: sources[index],
                             flight: flight,
                             isCurrent: index == selected,
+                            crop: crop,
                             onPull: { barsAsked = false },
                             onPulledAway: { isShown = false }
                         )
@@ -332,7 +341,8 @@ public struct GalleryView: View {
         } else {
             GalleryPicture(
                 source: sources[index],
-                standIn: ViewerAnchors.anchor(for: sources[index])?.picture
+                standIn: ViewerAnchors.anchor(for: sources[index])?.picture,
+                crop: crop
             ) { picture in
                 guard !isSealed, documents[index] == nil else { return }
                 drawn[index] = picture
@@ -678,6 +688,10 @@ private struct GalleryPicture: View {
     /// and in the same shape, until the sharp one is loaded: what flies out of the tile is a picture,
     /// never a spinner.
     var standIn: UIImage?
+    /// Poppin (2026-12-29): the page's frame, this high for 1 wide (`GalleryView`'s `crop`). The
+    /// picture fills it, and what the frame leaves out stays out at every zoom: the page is cut
+    /// before it is zoomed. Nil: the picture whole.
+    var crop: CGFloat?
     /// The loaded picture, for the file behind the title's menu and Share.
     let onLoaded: (ImageContainer) -> Void
 
@@ -687,12 +701,9 @@ private struct GalleryPicture: View {
     var body: some View {
         LazyImage(imageURL: source) { state in
             if let container = state.imageContainer {
-                NukeImage(container, resizingMode: .aspectFit)
-                    .aspectRatio(container.image.size, contentMode: .fit)
+                framed(NukeImage(container, resizingMode: .aspectFit), shape: container.image.size)
             } else if let standIn {
-                Image(uiImage: standIn)
-                    .resizable()
-                    .aspectRatio(standIn.size, contentMode: .fit)
+                framed(Image(uiImage: standIn).resizable(), shape: standIn.size)
             } else if state.error != nil {
                 Image(systemName: "photo")
                     .font(.system(size: 34, weight: .light))
@@ -716,6 +727,21 @@ private struct GalleryPicture: View {
         // over black read as one picture that dims: measured on the first build, a quarter darker
         // for 0.4 s right as the picture lands.
         .transaction { if standIn != nil { $0.animation = nil } }
+    }
+
+    /// A picture of `shape` on its page: whole, as large as the page allows, or filling the page's
+    /// frame with its middle (`crop`). The frame is fitted into the page, as the flight reads it
+    /// (`ViewerFlightPath.fitted`).
+    @ViewBuilder
+    private func framed<Picture: View>(_ picture: Picture, shape: CGSize) -> some View {
+        if let crop {
+            Color.clear
+                .aspectRatio(1 / crop, contentMode: .fit)
+                .overlay(picture.aspectRatio(shape, contentMode: .fill))
+                .clipped()
+        } else {
+            picture.aspectRatio(shape, contentMode: .fit)
+        }
     }
 }
 
