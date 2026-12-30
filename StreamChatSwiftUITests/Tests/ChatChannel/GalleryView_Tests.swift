@@ -45,8 +45,10 @@ class GalleryView_Tests: StreamChatTestCase {
         )
 
         // When
+        let attachments = imageMessage.imageAttachments
         let view = GridPhotosView(
-            imageAttachments: imageMessage.imageAttachments,
+            pictures: attachments.map { $0.imageURL },
+            ratio: { PhotoShape.ratio(of: attachments[$0]) },
             onBack: {},
             onSelect: { _ in }
         )

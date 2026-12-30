@@ -15,6 +15,9 @@ import SwiftUI
 /// Poppin (2026-12-29, Jackie: "open and close smooth ... when open show just image and tap on image to
 /// show top and bottom navbar"): opened from a chat's row it comes out of its tile and goes back into
 /// it (`ViewerFlight`), and it opens with no bar on the picture. The picture follows a pull down.
+///
+/// Poppin (2026-12-29, his tick "Other viewers": "so it is uniform"): pictures that stand outside a
+/// chat open in it too, by their addresses (`opensPictureViewer`): an event's photos, a flyer.
 public struct GalleryView: View {
 
     /// The flight of the cover this viewer stands in. Nil outside a chat's rows: the viewer then
@@ -32,7 +35,11 @@ public struct GalleryView: View {
     /// Poppin (2026-12-17): one video opened from its bubble, and the picture drawn of it there.
     private var video: ChatMessageVideoAttachment?
     private var poster: UIImage?
-    var author: ChatUser
+    /// Poppin (2026-12-29): pictures from outside a chat, by their addresses. No message stands behind
+    /// them: no Reply, no reactions and nobody who sent them.
+    private var pictures: [URL]?
+    /// Who sent it. Nil for pictures from outside a chat.
+    var author: ChatUser?
     @Binding var isShown: Bool
     /// The receiver's one view of a photo that disappears after viewing: no Share (it could be saved),
     /// no Reply (the message is gone when the viewer closes) and no grid. The sender's own photos keep
@@ -138,9 +145,23 @@ public struct GalleryView: View {
         self.poster = poster
     }
 
+    /// Poppin (2026-12-29): the viewer for pictures that stand outside a chat (`opensPictureViewer`).
+    init(pictures: [URL], isShown: Binding<Bool>, selected: Int) {
+        self.init(
+            imageAttachments: [],
+            author: nil,
+            isShown: isShown,
+            selected: min(max(selected, 0), max(pictures.count - 1, 0)),
+            startsInGrid: false,
+            isOneTimeView: false,
+            onReply: nil
+        )
+        self.pictures = pictures
+    }
+
     init(
         imageAttachments: [ChatMessageImageAttachment],
-        author: ChatUser,
+        author: ChatUser?,
         isShown: Binding<Bool>,
         selected: Int,
         startsInGrid: Bool,
@@ -180,7 +201,11 @@ public struct GalleryView: View {
 
             if gridShown {
                 GridPhotosView(
-                    imageAttachments: imageAttachments,
+                    pictures: sources,
+                    ratio: { index in
+                        // A picture from outside a chat brings no size: it fills a square.
+                        imageAttachments.indices.contains(index) ? PhotoShape.ratio(of: imageAttachments[index]) : nil
+                    },
                     onBack: {
                         if gridBackCloses {
                             isShown = false
@@ -509,6 +534,7 @@ public struct GalleryView: View {
     private var sources: [URL] {
         if let video { return [video.videoURL] }
         if let gif { return [gif] }
+        if let pictures { return pictures }
         return imageAttachments.map { attachment in
             attachment.imageURL
         }

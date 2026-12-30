@@ -20,6 +20,8 @@ final class ViewerSeat: ObservableObject {
 
     @Published var opened: Opened?
     private var owed: [() -> Void] = []
+    /// What a screen outside a chat asks for, as of its last update (`PictureViewerOpener`).
+    fileprivate var asked: (pictures: [URL], selected: Int) = ([], 0)
 
     fileprivate func open(_ viewer: AnyView, onClosed: @escaping () -> Void) {
         owed = [onClosed]
@@ -126,6 +128,53 @@ extension View {
         modifier(ViewerOpener(item: isAsked, rest: false, onClosed: onClosed) { _, exit in
             viewer(exit)
         })
+    }
+}
+
+public extension View {
+    /// Poppin (2026-12-29, Jackie's tick "Other viewers": "They get the bare open and the pull down
+    /// too, so it is uniform"): the chat's viewer for pictures that stand outside a chat, by their
+    /// addresses: an event's photos, a flyer. It opens on the picture alone, a tap shows its bars and
+    /// a pull down closes it, as a chat's photo does. `isShown` stays set while the viewer stands,
+    /// and a screen that takes it back closes the viewer.
+    func opensPictureViewer(isShown: Binding<Bool>, pictures: [URL], selected: Int = 0) -> some View {
+        modifier(PictureViewerOpener(isShown: isShown, pictures: pictures, selected: selected))
+    }
+}
+
+/// The door of a screen that is no chat. No row is built anew under its viewer, so the seat is its own.
+private struct PictureViewerOpener: ViewModifier {
+    @StateObject private var seat = ViewerSeat()
+    @Binding var isShown: Bool
+    let pictures: [URL]
+    let selected: Int
+
+    func body(content: Content) -> some View {
+        // Kept as of this update: `onChange` below runs the closure of the update BEFORE the change,
+        // which holds that update's pictures. A screen that names its picture in the same step as it
+        // raises the flag opened on none (a scraped event's flyer, seen 2026-12-29).
+        seat.asked = (pictures, selected)
+        return content
+            .fullScreenCover(item: $seat.opened, onDismiss: seat.closed) { $0.stage }
+            .onChange(of: isShown) { asked in
+                guard asked else {
+                    // The screen took its flag back while the viewer stood.
+                    if seat.opened != nil { seat.close(then: nil) }
+                    return
+                }
+                guard seat.opened == nil else { return }
+                let (pictures, selected) = seat.asked
+                guard !pictures.isEmpty else {
+                    // Nothing to show: the flag does not stay up over no viewer.
+                    isShown = false
+                    return
+                }
+                let exit = ViewerExit(seat: seat)
+                seat.open(
+                    AnyView(GalleryView(pictures: pictures, isShown: exit.isShown, selected: selected)),
+                    onClosed: { isShown = false }
+                )
+            }
     }
 }
 

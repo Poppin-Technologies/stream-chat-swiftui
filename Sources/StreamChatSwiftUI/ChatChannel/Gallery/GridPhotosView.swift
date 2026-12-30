@@ -12,7 +12,10 @@ import SwiftUI
 struct GridPhotosView: View {
     @Injected(\.colors) private var colors
 
-    var imageAttachments: [ChatMessageImageAttachment]
+    /// The pictures, by their addresses.
+    var pictures: [URL]
+    /// Width over height of a picture, as its message says it. Nil: it fills a square.
+    var ratio: (Int) -> CGFloat?
     var onBack: () -> Void
     var onSelect: (Int) -> Void
     var onReply: (() -> Void)?
@@ -44,7 +47,7 @@ struct GridPhotosView: View {
                 let cell = max(60, ((reader.size.width - Self.gap * 3) / 2).rounded(.down))
                 ScrollView {
                     LazyVGrid(columns: columns, spacing: Self.gap) {
-                        ForEach(imageAttachments.indices, id: \.self) { index in
+                        ForEach(pictures.indices, id: \.self) { index in
                             tile(index, cell: cell)
                         }
                     }
@@ -74,12 +77,11 @@ struct GridPhotosView: View {
     }
 
     private func tile(_ index: Int, cell: CGFloat) -> some View {
-        let attachment = imageAttachments[index]
         let box = CGSize(width: cell, height: (cell * 1.3).rounded())
         // A photo with no size on the wire fills a square.
-        let size = PhotoShape.size(ratio: PhotoShape.ratio(of: attachment) ?? 1, in: box)
+        let size = PhotoShape.size(ratio: ratio(index) ?? 1, in: box)
         return LazyLoadingImage(
-            source: attachment.imageURL,
+            source: pictures[index],
             width: size.width,
             height: size.height
         )
