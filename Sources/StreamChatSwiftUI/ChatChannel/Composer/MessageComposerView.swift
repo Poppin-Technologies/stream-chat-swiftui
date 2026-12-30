@@ -494,6 +494,57 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
   }
 
   public var body: some View {
+    VStack(spacing: 0) {
+      // Poppin (2026-12-29): the picked pictures have a seat of their own over the box's rows
+      // (PickedPicturesSeat.swift). It grows and folds in the pass that changed the draft, and
+      // the rows under it stand where they stood: the seat brings the room the box kept around a
+      // picture (over it, and under the words with no file in the draft), so the words' row
+      // does not move.
+      PickedPicturesSeat(
+        images: addedAssets,
+        leaving: viewModel.photosLeaving,
+        topRoom: inputPaddingsConfig.vertical,
+        gap: addedFileURLs.isEmpty ? PickedPicturesMotion.rowGap + inputPaddingsConfig.vertical : 0,
+        onDiscardAttachment: removeAttachmentWithId
+      )
+      // A body of its own in a Debug build, as the composer's other parts are (`StackIsland`).
+      StackIsland { boxRows }
+    }
+    .padding(.leading, inputPaddingsConfig.leading)
+    // Poppin (2026-12-13): in the card the words take the whole row, and a row under them, as
+    // tall as one line, holds the leading and the trailing view (ComposerExpansion.swift).
+    .padding(.trailing, expanded ? inputPaddingsConfig.leading : inputPaddingsConfig.trailing)
+    .padding(.bottom, expanded ? TextSizeConstants.minimumHeight : 0)
+    // Poppin (2026-11-30): one line of the app's own inside the box, over everything in it and
+    // as wide as the box (Send Later's time pill, as Apple Messages draws it). What that line
+    // says about the box (`composerBoxNote`) sets the hint above and the outline below.
+    .modifier(
+      ComposerInputNoticeSlot(
+        notice: factory.makeComposerInputNoticeView(channelController: viewModel.channelController),
+        note: $boxNote
+      )
+    )
+    .background(composerInputBackground)
+    .overlay(
+      RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)
+        .stroke(
+          Color(keyboardShown ? highlightedBorder : colors.innerBorder),
+          style: StrokeStyle(lineWidth: 1, dash: boxNote?.dashedOutline == true ? [4.5, 3] : [])
+        )
+    )
+    .clipShape(
+      RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)
+    )
+    .shadow(color: Color.black.opacity(utils.composerConfig.inputViewShadowOpacity), radius: 8, y: 3)
+    .onReceive(keyboardWillChangePublisher) { visible in
+      keyboardShown = visible
+    }
+    .accessibilityIdentifier("ComposerInputView")
+  }
+
+  /// Poppin (2026-12-29): the box's rows under the picked pictures: what else the draft holds,
+  /// then the words.
+  private var boxRows: some View {
     VStack {
       if let quotedMessage = quotedMessage.wrappedValue, !utils.messageListConfig.replyThreadEnabled {
         factory.makeQuotedMessageView(
@@ -503,16 +554,7 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
           scrolledId: .constant(nil)
         )
       }
-      
-      if !addedAssets.isEmpty {
-        AddedImageAttachmentsView(
-          images: addedAssets,
-          onDiscardAttachment: removeAttachmentWithId
-        )
-        .transition(.scale)
-        .animation(.default)
-      }
-      
+
       if !addedFileURLs.isEmpty {
         if !addedAssets.isEmpty {
           Divider()
@@ -604,38 +646,8 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
       .padding(.leading, expanded ? ComposerExpansion.wordsInset : 0)
     }
     .padding(.vertical, shouldAddVerticalPadding ? inputPaddingsConfig.vertical : 0)
-    .padding(.leading, inputPaddingsConfig.leading)
-    // Poppin (2026-12-13): in the card the words take the whole row, and a row under them, as
-    // tall as one line, holds the leading and the trailing view (ComposerExpansion.swift).
-    .padding(.trailing, expanded ? inputPaddingsConfig.leading : inputPaddingsConfig.trailing)
-    .padding(.bottom, expanded ? TextSizeConstants.minimumHeight : 0)
-    // Poppin (2026-11-30): one line of the app's own inside the box, over everything in it and
-    // as wide as the box (Send Later's time pill, as Apple Messages draws it). What that line
-    // says about the box (`composerBoxNote`) sets the hint above and the outline below.
-    .modifier(
-      ComposerInputNoticeSlot(
-        notice: factory.makeComposerInputNoticeView(channelController: viewModel.channelController),
-        note: $boxNote
-      )
-    )
-    .background(composerInputBackground)
-    .overlay(
-      RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)
-        .stroke(
-          Color(keyboardShown ? highlightedBorder : colors.innerBorder),
-          style: StrokeStyle(lineWidth: 1, dash: boxNote?.dashedOutline == true ? [4.5, 3] : [])
-        )
-    )
-    .clipShape(
-      RoundedRectangle(cornerRadius: TextSizeConstants.cornerRadius)
-    )
-    .shadow(color: Color.black.opacity(utils.composerConfig.inputViewShadowOpacity), radius: 8, y: 3)
-    .onReceive(keyboardWillChangePublisher) { visible in
-      keyboardShown = visible
-    }
-    .accessibilityIdentifier("ComposerInputView")
   }
-  
+
   private var composerInputBackground: Color {
     Color(colors.composerInputBackground)
   }
@@ -645,8 +657,10 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
     return colors.composerInputHighlightedBorder
   }
   
+  /// Poppin (2026-12-29): for a file only. The room around a picked picture is its seat's
+  /// (`PickedPicturesSeat`): it comes and goes with the seat, so the words' row stays put.
   private var shouldAddVerticalPadding: Bool {
-    !addedFileURLs.isEmpty || !addedAssets.isEmpty
+    !addedFileURLs.isEmpty
   }
   
   /// Poppin (2026-12-13): the field stands as a card of two rows (ComposerExpansion.swift).

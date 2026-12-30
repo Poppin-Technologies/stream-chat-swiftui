@@ -51,7 +51,8 @@ open class MessageComposerViewModel: ObservableObject {
 
     /// Poppin (2026-12-29): photos are on their way into the chat (`sendMessage`): the draft
     /// stands until their bubble does, and a second tap on Send must not send it twice.
-    private(set) var photosLeaving = false
+    /// Published for the text box: its thumbnails blur away at the tap (`PickedPicturesSeat`).
+    @Published private(set) var photosLeaving = false
     /// Which send of photos `photosLeaving` stands for: an answer or a timer of an earlier one
     /// leaves a later one alone.
     private var photoSendCount = 0

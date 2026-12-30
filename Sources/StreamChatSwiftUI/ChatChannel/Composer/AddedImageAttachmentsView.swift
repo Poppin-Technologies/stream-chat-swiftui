@@ -12,8 +12,12 @@ public struct AddedImageAttachmentsView: View {
     public var images: [AddedAsset]
     public var onDiscardAttachment: (String) -> Void
     
-    private var imageSize: CGFloat = 100
-    
+    /// Poppin (2026-12-29): a thumbnail's side, which is this row's height. The text box's seat
+    /// for the row reads it (`PickedPicturesSeat`).
+    static let side: CGFloat = 100
+
+    private var imageSize: CGFloat = AddedImageAttachmentsView.side
+
     public init(
         images: [AddedAsset],
         onDiscardAttachment: @escaping (String) -> Void
