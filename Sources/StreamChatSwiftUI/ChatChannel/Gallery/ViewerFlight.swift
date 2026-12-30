@@ -25,14 +25,32 @@ final class ViewerAnchorView: UIView {
     /// The file this tile shows now. A tile can be given another one.
     var address: URL?
     /// The picture as the tile draws it.
-    var picture: UIImage?
+    var picture: UIImage? {
+        get {
+            if let drawn = asks?() { kept = drawn }
+            return kept
+        }
+        set { kept = newValue }
+    }
+
+    /// Poppin (2026-12-29): a tile outside a chat is asked for its picture when the viewer wants it
+    /// (`pictureViewerTile`). Such a tile is laid before its picture is read, and nothing draws it
+    /// again when the picture comes.
+    var asks: (() -> UIImage?)?
+    /// The picture last set or answered. A tile's answer can be gone while the viewer stands (an
+    /// app's picture memory is emptied in the background), and the way back needs its shape.
+    private var kept: UIImage?
     /// Width and height of what the tile shows, when no picture says it.
     var shape: CGSize?
+    /// Poppin (2026-12-29): the tile shows its picture whole, inside a room of another shape (a
+    /// flyer in its card). A chat's tile shows the picture's middle and is all picture.
+    var fits = false
 
-    /// The tile's place on the screen while it is on it.
+    /// The tile's place on the screen while it is on it: with `fits`, the part its picture takes.
     var place: CGRect? {
         guard let window, bounds.width > 1, bounds.height > 1 else { return nil }
-        let place = convert(bounds, to: nil)
+        let room = fits ? ViewerFlightPath.fitted(pictureShape, in: bounds) : bounds
+        let place = convert(room, to: nil)
         return place.intersects(window.bounds) ? place : nil
     }
 
@@ -91,6 +109,9 @@ struct ViewerAnchor: UIViewRepresentable {
     let address: URL
     var picture: UIImage?
     var shape: CGSize?
+    /// Poppin (2026-12-29): for a tile outside a chat (`pictureViewerTile`), in `picture`'s place.
+    var asks: (() -> UIImage?)?
+    var fits = false
 
     func makeUIView(context: Context) -> ViewerAnchorView {
         let view = ViewerAnchorView()
@@ -100,8 +121,12 @@ struct ViewerAnchor: UIViewRepresentable {
     }
 
     func updateUIView(_ view: ViewerAnchorView, context: Context) {
-        view.picture = picture
+        // Another file: what the tile answered for the last one goes.
+        if view.address != address { view.picture = nil }
+        view.asks = asks
+        if asks == nil { view.picture = picture }
         view.shape = shape
+        view.fits = fits
         ViewerAnchors.seat(view, for: address)
     }
 }

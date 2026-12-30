@@ -140,6 +140,26 @@ public extension View {
     func opensPictureViewer(isShown: Binding<Bool>, pictures: [URL], selected: Int = 0) -> some View {
         modifier(PictureViewerOpener(isShown: isShown, pictures: pictures, selected: selected))
     }
+
+    /// Poppin (2026-12-29, Jackie's tick "Fly out of the tile": "it flies out of its tile and back
+    /// into it, as in a chat"): the tile of a picture that `opensPictureViewer` shows. It lays the
+    /// chat's own anchor behind the tile (`ViewerAnchor`), so the viewer's picture comes out of the
+    /// tile and, on Done or a pull down, goes back into it. A tile that has left the screen by then
+    /// is not flown to: the picture shrinks away where it is, as in a chat.
+    ///
+    /// `address` is the file the VIEWER reads, as the door's `pictures` name it. `picture` is what
+    /// the tile draws, which may be a smaller file: it is asked when the viewer opens and stands on
+    /// the viewer's page until the viewer's own picture is read, so no loading wheel flies. `fits`:
+    /// the tile shows the picture whole inside its room, where a chat's tile shows its middle.
+    func pictureViewerTile(_ address: URL?, fits: Bool = false, picture: @escaping () -> UIImage?) -> some View {
+        background(
+            Group {
+                if let address {
+                    ViewerAnchor(address: address, asks: picture, fits: fits)
+                }
+            }
+        )
+    }
 }
 
 /// The door of a screen that is no chat. No row is built anew under its viewer, so the seat is its own.

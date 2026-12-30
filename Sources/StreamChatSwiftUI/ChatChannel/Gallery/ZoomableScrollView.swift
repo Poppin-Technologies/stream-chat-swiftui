@@ -282,16 +282,22 @@ private struct ZoomableScrollViewImpl<Content: View>: UIViewControllerRepresenta
                     self.scrollView.transform = self.scrollView.transform.scaledBy(x: 0.8, y: 0.8)
                 }
             } completion: { _ in
-                done()
+                // Reduce Motion moves nothing, and an animation that changes nothing ends at once:
+                // it took the viewer away in one frame (filmed 2026-12-29). There the fade below
+                // says when the picture is gone.
+                if !calm { done() }
             }
             // Into its tile the picture fades over the last part of the way: the tile shows the same
-            // picture, cut to its own shape.
+            // picture, cut to its own shape. With Reduce Motion it fades where it stands, as long as
+            // the black behind it takes to go.
             UIView.animate(
-                withDuration: 0.14,
+                withDuration: calm ? ViewerFlight.seconds * 0.8 : 0.14,
                 delay: end == nil ? 0 : ViewerFlight.seconds * 0.4,
                 options: [.curveEaseIn, .beginFromCurrentState]
             ) {
                 self.scrollView.alpha = 0
+            } completion: { _ in
+                if calm { done() }
             }
         }
 
