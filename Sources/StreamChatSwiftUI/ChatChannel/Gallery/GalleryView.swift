@@ -44,6 +44,9 @@ public struct GalleryView: View {
     /// Poppin (2026-12-29): the frame of every page, this high for 1 wide, for pictures their place
     /// framed itself (a venue's 15 / 16, an organization's 1). Nil: each picture whole.
     private var crop: CGFloat?
+    /// Poppin (2026-12-30): hears the page the viewer has gone to, counted in `pictures`
+    /// (`opensPictureViewer`'s `onPage`). Nil: no screen follows the viewer.
+    private var onPage: ((Int) -> Void)?
     /// Who sent it. Nil for pictures from outside a chat.
     var author: ChatUser?
     @Binding var isShown: Bool
@@ -152,7 +155,13 @@ public struct GalleryView: View {
     }
 
     /// Poppin (2026-12-29): the viewer for pictures that stand outside a chat (`opensPictureViewer`).
-    init(pictures: [URL], isShown: Binding<Bool>, selected: Int, crop: CGFloat? = nil) {
+    init(
+        pictures: [URL],
+        isShown: Binding<Bool>,
+        selected: Int,
+        crop: CGFloat? = nil,
+        onPage: ((Int) -> Void)? = nil
+    ) {
         self.init(
             imageAttachments: [],
             author: nil,
@@ -163,6 +172,7 @@ public struct GalleryView: View {
             onReply: nil
         )
         self.pictures = pictures
+        self.onPage = onPage
         // A frame has a height: anything else shows the pictures whole.
         if let crop, crop > 0 { self.crop = crop }
     }
@@ -235,6 +245,9 @@ public struct GalleryView: View {
             }
         }
         .animation(.easeInOut(duration: 0.2), value: gridShown)
+        // Told from here and not from the pager below: a picture picked in the grid changes the
+        // page while the pager is away.
+        .onChange(of: selected) { onPage?($0) }
         .preferredColorScheme(.dark)
     }
 

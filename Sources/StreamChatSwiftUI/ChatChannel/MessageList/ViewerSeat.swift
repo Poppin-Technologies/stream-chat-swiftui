@@ -21,7 +21,7 @@ final class ViewerSeat: ObservableObject {
     @Published var opened: Opened?
     private var owed: [() -> Void] = []
     /// What a screen outside a chat asks for, as of its last update (`PictureViewerOpener`).
-    fileprivate var asked: (pictures: [URL], selected: Int, crop: CGFloat?) = ([], 0, nil)
+    fileprivate var asked: (pictures: [URL], selected: Int, crop: CGFloat?, onPage: ((Int) -> Void)?) = ([], 0, nil, nil)
 
     fileprivate func open(_ viewer: AnyView, onClosed: @escaping () -> Void) {
         owed = [onClosed]
@@ -58,8 +58,9 @@ final class ViewerSeat: ObservableObject {
         Self.atOnce { opened = nil }
     }
 
-    /// A cover that comes or goes with a flight does it with no slide of the system's.
-    private static func atOnce(_ change: () -> Void) {
+    /// A cover that comes or goes with a flight does it with no slide of the system's, and what a
+    /// screen moves under the viewer to follow its page (`onPage`) moves with no motion either.
+    fileprivate static func atOnce(_ change: () -> Void) {
         var quiet = Transaction()
         quiet.disablesAnimations = true
         withTransaction(quiet, change)
@@ -142,13 +143,28 @@ public extension View {
     /// cropped pages"): `crop` is the frame a place gave its pictures, by its height over its width
     /// (a venue's 15 / 16, an organization's 1). Every page then fills that frame, fitted into the
     /// screen, and a zoom stays inside it. Nil shows each picture whole.
+    ///
+    /// Poppin (2026-12-30, his tick "Swiped photo flies back": "After a swipe to another photo inside
+    /// the viewer the event page follows, so that photo flies back into its own tile"): `onPage` hears
+    /// the page the viewer has gone to, counted in `pictures`, by a swipe or a pick in its grid. A
+    /// screen that lays one picture's tile at a time (a pager) goes to that picture's tile then, so
+    /// the tile lies there when the picture flies back. What it writes is written with no motion:
+    /// nothing moves in sight under the viewer. The door must stand on a view that stays while the
+    /// screen follows, never on the page that goes: the viewer would go with it.
     func opensPictureViewer(
         isShown: Binding<Bool>,
         pictures: [URL],
         selected: Int = 0,
-        crop: CGFloat? = nil
+        crop: CGFloat? = nil,
+        onPage: ((Int) -> Void)? = nil
     ) -> some View {
-        modifier(PictureViewerOpener(isShown: isShown, pictures: pictures, selected: selected, crop: crop))
+        modifier(PictureViewerOpener(
+            isShown: isShown,
+            pictures: pictures,
+            selected: selected,
+            crop: crop,
+            onPage: onPage
+        ))
     }
 
     /// Poppin (2026-12-29, Jackie's tick "Fly out of the tile": "it flies out of its tile and back
@@ -179,12 +195,13 @@ private struct PictureViewerOpener: ViewModifier {
     let pictures: [URL]
     let selected: Int
     let crop: CGFloat?
+    let onPage: ((Int) -> Void)?
 
     func body(content: Content) -> some View {
         // Kept as of this update: `onChange` below runs the closure of the update BEFORE the change,
         // which holds that update's pictures. A screen that names its picture in the same step as it
         // raises the flag opened on none (a scraped event's flyer, seen 2026-12-29).
-        seat.asked = (pictures, selected, crop)
+        seat.asked = (pictures, selected, crop, onPage)
         return content
             .fullScreenCover(item: $seat.opened, onDismiss: seat.closed) { $0.stage }
             .onChange(of: isShown) { asked in
@@ -194,7 +211,7 @@ private struct PictureViewerOpener: ViewModifier {
                     return
                 }
                 guard seat.opened == nil else { return }
-                let (pictures, selected, crop) = seat.asked
+                let (pictures, selected, crop, _) = seat.asked
                 guard !pictures.isEmpty else {
                     // Nothing to show: the flag does not stay up over no viewer.
                     isShown = false
@@ -202,7 +219,17 @@ private struct PictureViewerOpener: ViewModifier {
                 }
                 let exit = ViewerExit(seat: seat)
                 seat.open(
-                    AnyView(GalleryView(pictures: pictures, isShown: exit.isShown, selected: selected, crop: crop)),
+                    AnyView(GalleryView(
+                        pictures: pictures,
+                        isShown: exit.isShown,
+                        selected: selected,
+                        crop: crop,
+                        // The screen's own closure as of its last update, read from the seat as the
+                        // pictures are. What it moves under the viewer moves at once.
+                        onPage: { [weak seat] page in
+                            ViewerSeat.atOnce { seat?.asked.onPage?(page) }
+                        }
+                    )),
                     onClosed: { isShown = false }
                 )
             }
