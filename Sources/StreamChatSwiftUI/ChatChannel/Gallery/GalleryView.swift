@@ -711,10 +711,25 @@ private struct GalleryPicture: View {
     /// What a side may keep in pixels: a camera's 48 megapixel original would take 190 MB.
     private static let longestSide: CGFloat = 4096
 
+    /// Poppin (2026-12-30, Jackie's tick "A GIF flies with its picture"): a GIF's first frame stands on
+    /// its page from the first moment. The player shows nothing until the first frame's time is over,
+    /// so the page went black for that long right as the GIF's own file was read: after the picture
+    /// that flew out of the tile, or inside the flight when the file was at hand (filmed: 1 s of black
+    /// with frames of 1 s). The player's own frames then take the first frame's place.
+    private static func showFirstFrame(of container: ImageContainer, in view: ImageView) {
+        #if (os(iOS) || os(tvOS)) && !targetEnvironment(macCatalyst)
+        guard container.type == .gif, container.data != nil else { return }
+        view.animatedImageView.image = container.image
+        #endif
+    }
+
     var body: some View {
         LazyImage(imageURL: source) { state in
             if let container = state.imageContainer {
-                framed(NukeImage(container, resizingMode: .aspectFit), shape: container.image.size)
+                framed(
+                    NukeImage(container, resizingMode: .aspectFit) { Self.showFirstFrame(of: container, in: $0) },
+                    shape: container.image.size
+                )
             } else if let standIn {
                 framed(Image(uiImage: standIn).resizable(), shape: standIn.size)
             } else if state.error != nil {
