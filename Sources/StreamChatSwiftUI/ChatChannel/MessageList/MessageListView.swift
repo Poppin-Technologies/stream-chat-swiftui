@@ -355,6 +355,11 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                           // of the text box, with the conversation (`ArrivalRide`). Every other row
                           // keeps the fade a row always had.
                           .transition(message.id == viewModel.arrivingRowId ? ArrivalRide.entrance : .opacity)
+                          // Poppin (2026-12-29): a row whose message has an end is drawn over the rows round it,
+                          // the sooner its end the higher. This list is upside down, so an older row is drawn
+                          // over a newer one, and the flame of a message that burns away (the app's
+                          // `ChatBurnAway`) went behind the bubble above it.
+                          .zIndex(message.expiresAt.map { 10_000_000_000.0 - $0.timeIntervalSinceReferenceDate } ?? 0.0)
 
                         }
                         .id(listId)
