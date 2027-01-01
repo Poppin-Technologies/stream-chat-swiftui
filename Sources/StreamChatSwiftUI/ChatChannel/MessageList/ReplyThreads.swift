@@ -15,6 +15,12 @@ import SwiftUI
 /// of their own, each under an outline that names its task.
 /// Built once per change of the list (`ChatChannelViewModel.messages`); the rows, the
 /// "N Replies" line and the reply view all read this one index.
+///
+/// A thread that starts above the loaded messages (2026-12-31): the chain of a loaded reply
+/// then ends on a message the list does not hold, which is not always the thread's first one,
+/// and older replies are missing from the count. `cut` names those messages, the model asks
+/// the server about them (`ChatChannelViewModel.askAboutCutReplyThreads`) and hands the
+/// answer back as `told`: the thread's real first message and its exact number of replies.
 public struct ReplyThreads {
 
     /// The loaded messages by id.
@@ -28,12 +34,20 @@ public struct ReplyThreads {
     private var belowOf: [MessageId: MessageId] = [:]
     /// The row right under (newer than) a row, joined or not.
     private var newerOf: [MessageId: MessageId] = [:]
+    /// The messages the list does not hold on which a loaded reply's chain of quotes ends,
+    /// each with how many loaded replies end there: what the server is asked about. The
+    /// number is the ask's signature, it changes when a reply of that thread comes or goes.
+    public private(set) var cut: [MessageId: Int] = [:]
+    /// The server's count of a thread's replies, by the thread's first message.
+    private var toldCount: [MessageId: Int] = [:]
 
     public init() {}
 
-    /// - Parameter messages: the conversation's loaded messages, newest first (as the list
-    ///   holds them).
-    public init(messages: [ChatMessage]) {
+    /// - Parameters:
+    ///   - messages: the conversation's loaded messages, newest first (as the list holds them).
+    ///   - told: what the server said of threads that start above the loaded messages, by the
+    ///     message that was asked about (a key of an earlier index's `cut`).
+    public init(messages: [ChatMessage], told: [MessageId: ChatReplyThread] = [:]) {
         var quotedIdOf = [MessageId: MessageId]()
         for message in messages {
             loaded[message.id] = message
@@ -60,10 +74,29 @@ public struct ReplyThreads {
             // Up the chain of quotes; a chain longer than any real one ends the walk (a loop
             // cannot be built through the app, the cap only keeps a bad payload from hanging).
             var root = message.id
+            // What the server said of one message of the chain holds for the whole chain: a
+            // message that ended the chain when it was asked about may be loaded by now (a
+            // page of older messages came), and the chain then ends on an older one.
+            var known = told[root]
             var steps = 0
             while let next = quotedIdOf[root], steps < 64 {
                 root = next
                 steps += 1
+                if known == nil {
+                    known = told[root]
+                }
+            }
+            // The chain left the loaded messages: the thread starts there or above. What the
+            // server said names the thread's real first message and its count.
+            if loaded[root] == nil {
+                cut[root, default: 0] += 1
+                if let thread = known {
+                    root = thread.rootId
+                    if loaded[root] == nil, let first = thread.root {
+                        previews[root] = first
+                    }
+                    toldCount[root] = max(toldCount[root] ?? 0, thread.replyCount)
+                }
             }
             rootOf[message.id] = root
             repliesOf[root, default: []].append(message)
@@ -109,9 +142,11 @@ public struct ReplyThreads {
         repliesOf[rootId] ?? []
     }
 
-    /// How many loaded replies lead back to this message; 0 for a message that is itself a reply.
+    /// How many replies lead back to this message; 0 for a message that is itself a reply.
+    /// The loaded ones, and for a thread that starts above the loaded messages the server's
+    /// own count once it answered (never fewer than the list holds).
     public func replyCount(of messageId: MessageId) -> Int {
-        repliesOf[messageId]?.count ?? 0
+        max(repliesOf[messageId]?.count ?? 0, toldCount[messageId] ?? 0)
     }
 
     /// The row right above that this reply is joined to: its root, or an earlier reply of its

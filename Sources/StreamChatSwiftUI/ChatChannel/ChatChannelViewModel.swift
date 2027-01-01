@@ -414,7 +414,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func arrangeMessages() {
         // Rebuilt before the grouping, which reads which rows are replies.
         replyThreads = utils.messageListConfig.replyThreadEnabled
-            ? ReplyThreads(messages: Array(messages))
+            ? ReplyThreads(messages: Array(messages), told: toldReplyThreads)
             : ReplyThreads()
         if utils.messageListConfig.groupMessages {
             groupMessages()
@@ -424,11 +424,50 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             awaitsFirstMessages = false
             loadingViewLeftListPlace()
         }
+        askAboutCutReplyThreads()
     }
 
     /// Poppin: the reply threads among the loaded messages (`MessageListConfig.replyThreadEnabled`).
-    /// Not published on its own: it changes only with `messages`, whose observer announces both.
+    /// Not published on its own: it changes with `messages`, whose observer announces both, and
+    /// when the server answers about a thread (`askAboutCutReplyThreads` announces that itself).
     public private(set) var replyThreads = ReplyThreads()
+
+    /// Poppin: what the server said of reply threads that start above the loaded messages, by
+    /// the message that was asked about.
+    private var toldReplyThreads: [MessageId: ChatReplyThread] = [:]
+    /// The messages asked about, each with how many loaded replies led to it at the ask
+    /// (`ReplyThreads.cut`). A message is asked about again only when that number changes,
+    /// so a failed ask is not repeated.
+    private var askedReplyThreads: [MessageId: Int] = [:]
+    /// The server reads this many messages of one request.
+    private static let replyThreadsPerAsk = 10
+
+    /// Poppin: a thread that starts above the loaded messages shows its real first message and
+    /// its exact "N Replies" (Jackie, 2026-12-04: "it show the orgiinal and how many
+    /// underneanth"; the exact count is his tick of 2026-12-31). The index knows such a thread
+    /// by a reply whose chain of quotes leaves the loaded messages. The server is asked once
+    /// per such message, in ONE request for all of them, and again only when a reply of that
+    /// thread comes or goes. A chat with no such reply, which is nearly every chat, asks
+    /// nothing. Until the answer a row shows what it showed before: the message its reply
+    /// quotes and the loaded count. A server from before the read answers 404 and the rows
+    /// stay that way.
+    private func askAboutCutReplyThreads() {
+        guard utils.messageListConfig.replyThreadEnabled, !isMessageThread else { return }
+        let asking = replyThreads.cut
+            .filter { askedReplyThreads[$0.key] != $0.value }
+            .sorted { $0.key < $1.key }
+            .prefix(Self.replyThreadsPerAsk)
+        guard !asking.isEmpty else { return }
+        asking.forEach { askedReplyThreads[$0.key] = $0.value }
+        channelController.loadReplyThreads(of: asking.map(\.key)) { [weak self] result in
+            guard let self, case let .success(threads) = result, !threads.isEmpty else { return }
+            threads.forEach { self.toldReplyThreads[$0.messageId] = $0 }
+            // The index, and the runs that read it: two replies whose chains ended on two
+            // messages of one thread are one thread now. Announced here, `messages` did not change.
+            self.objectWillChange.send()
+            self.arrangeMessages()
+        }
+    }
 
     @Published public var redirectingUserId: String?
     @Published public var messagesGroupingInfo = [String: [String]]()
