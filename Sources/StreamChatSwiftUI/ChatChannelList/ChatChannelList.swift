@@ -181,6 +181,9 @@ public struct ChannelsLazyVStack<Factory: ViewFactory>: View {
                 factory.makeChannelListDividerItem()
             }
 
+            // Poppin draws its own chat list and nothing draws this one. Before it is used, the
+            // footer goes under the lazy stack and a row takes its divider into its own item.
+            // lazy-rows: upstream's channel list, drawn by nothing in Poppin
             factory.makeChannelListFooterView()
         }
         .modifier(factory.makeChannelListModifier())

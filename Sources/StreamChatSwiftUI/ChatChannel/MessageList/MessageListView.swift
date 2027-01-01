@@ -164,7 +164,13 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
             let sight = rowSight(height: geo.size.height, runsUnder: composerOverlaysList ? geo.safeAreaInsets.bottom : 0)
             ScrollViewReader { scrollView in
                 ScrollView {
-                    LazyVStack(spacing: 0) {
+                    // Poppin (2026-12-31): a lazy stack holds rows only (the app's law of that name,
+                    // bug #216's family: SwiftUI's lazy stack can spin the main thread for good in its
+                    // own placement over items of very uneven height). The room under the newest row
+                    // (it grows by the keyboard's height while the keyboard rises), the Send Later
+                    // rows, the typing row and the header's room were lazy items beside the messages
+                    // until now. They stand in a plain stack round a lazy stack of the messages.
+                    VStack(spacing: 0) {
                       if bottomInset > 0 {
                         // Visual bottom of the flipped list: room for the composer bar overlaying it.
                         Color.clear
@@ -194,6 +200,9 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
                       // Poppin: each bubble's place among the loaded bubbles, for the readers
                       // view under it.
                       let readersPlaces = Self.readersPlaces(in: viewModel.messages)
+                      // The messages and nothing else. The scroll targets are these rows: the
+                      // list is held by one of them (`ScrollPositionModifier`).
+                      LazyVStack(spacing: 0) {
                       ForEach(viewModel.messages, id: \.messageId) { message in
                             var index: Int? = messageListDateUtils.indexForMessageDate(message: message, in: messages)
                             let messageDate: Date? = messageListDateUtils.showMessageDate(for: index, in: messages)
@@ -363,12 +372,13 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
 
                         }
                         .id(listId)
+                      }
+                      .modifier(ScrollTargetLayoutModifier(enabled: viewModel.keepsPlaceWhilePaging))
                       // Visual top of the flipped list: room for the floating header.
                       Spacer()
                         .frame(height: messageListTopInset)
                     }
                     .modifier(factory.makeMessageListModifier())
-                    .modifier(ScrollTargetLayoutModifier(enabled: viewModel.keepsPlaceWhilePaging))
                     // Poppin: finds the scroll view that draws these rows, so rows that join
                     // under the screen can wait until the list rests (`ChatChannelViewModel.listMotion`).
                     .background(ScrollMotionProbe(motion: viewModel.listMotion).frame(width: 0, height: 0).allowsHitTesting(false))
