@@ -417,7 +417,10 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             ? ReplyThreads(
                 messages: Array(messages),
                 told: toldReplyThreads,
-                reachesNewest: isMessageThread || channelController.reachesNewestMessage
+                reachesNewest: isMessageThread || channelController.reachesNewestMessage,
+                fetched: fetchedReplyThreads.mapValues {
+                    ReplyThreads.Fetched(replies: $0.replies, reachesFirstReply: !$0.hasMore)
+                }
             )
             : ReplyThreads()
         if utils.messageListConfig.groupMessages {
@@ -429,6 +432,7 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
             loadingViewLeftListPlace()
         }
         askAboutCutReplyThreads()
+        readOpenThreadsFirstPage()
     }
 
     /// Poppin: the reply threads among the loaded messages (`MessageListConfig.replyThreadEnabled`).
@@ -492,6 +496,134 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         }
     }
 
+    /// Poppin: what the reply view has read of one thread's replies from the server.
+    private struct FetchedReplies {
+        /// The server's replies, newest first, as its pages came.
+        var replies: [ChatMessage] = []
+        /// Older replies are left on the server.
+        var hasMore = true
+        var isLoading = false
+        /// A page failed: why. Not asked again until the reply view says so
+        /// (`retryOlderReplies`) or opens anew.
+        var failure: Error?
+        /// The server has no such read (one from before it answers 404): nothing is said
+        /// and nothing is asked again.
+        var serverLacksRead = false
+        /// Which open of the reply view this belongs to: an answer for an earlier one is dropped.
+        let opening: Int
+    }
+
+    /// Poppin: the replies read from the server for the thread the reply view shows, by the
+    /// thread's first message. Dropped when the reply view closes, so every open reads afresh.
+    private var fetchedReplyThreads: [MessageId: FetchedReplies] = [:]
+    /// Counts the reply view's opens (`FetchedReplies.opening`).
+    private var replyViewOpenings = 0
+    /// One page of a thread's replies: about a page of the chat.
+    private static let replyThreadRepliesPerPage = 30
+
+    /// Poppin: the reply view lists a thread whole (Jackie's tick of 2027-01-01, "Whole thread
+    /// in reply view"). True while replies of the thread `rootId` starts are left to read: the
+    /// server counts more than the list holds and nothing was read yet, or the last page said
+    /// that older ones lie under it. False after a failed page
+    /// (`replyThreadOlderRepliesFailure` says why), and for a server from before the read
+    /// (its 404 fails the first page): the thread then lists what the phone holds.
+    public func replyThreadHasOlderReplies(_ rootId: MessageId) -> Bool {
+        guard utils.messageListConfig.replyThreadEnabled, !isMessageThread else { return false }
+        if let fetched = fetchedReplyThreads[rootId] {
+            return fetched.hasMore && fetched.failure == nil && !fetched.serverLacksRead
+        }
+        return replyThreads.replyCount(of: rootId) > replyThreads.replies(toRoot: rootId).count
+    }
+
+    /// Poppin: reads the next page of the replies of the thread `rootId` starts that the list
+    /// does not hold, 30 at most, and puts them into `replyThreads` (`ReplyThreads.Fetched`).
+    /// One page at a time: a call while a page is out, or with nothing left to read, does
+    /// nothing. The first page is read when the reply view opens on such a thread
+    /// (`readOpenThreadsFirstPage`); the reply view asks for the next one each time its top
+    /// comes into sight.
+    ///
+    /// Where the first page starts: while the list reaches the chat's newest message every
+    /// reply newer than its oldest loaded one is loaded, so the page starts under that one. A
+    /// list that stands further up may miss newer replies too, and reads from the thread's
+    /// newest reply. Every next page starts under the oldest reply read so far.
+    public func loadOlderReplies(ofThread rootId: MessageId) {
+        guard replyThreadHasOlderReplies(rootId) else { return }
+        var fetched = fetchedReplyThreads[rootId] ?? FetchedReplies(opening: replyViewOpenings)
+        guard !fetched.isLoading else { return }
+        let cursor: MessageId?
+        if let oldestRead = fetched.replies.last {
+            cursor = oldestRead.id
+        } else if channelController.reachesNewestMessage {
+            // A reply that waits to be sent has no line number yet.
+            cursor = replyThreads.replies(toRoot: rootId).first { $0.localState == nil }?.id
+        } else {
+            cursor = nil
+        }
+        fetched.isLoading = true
+        fetchedReplyThreads[rootId] = fetched
+        let opening = fetched.opening
+        channelController.loadReplyThreadReplies(
+            ofRoot: rootId,
+            olderThan: cursor,
+            limit: Self.replyThreadRepliesPerPage
+        ) { [weak self] result in
+            // The reply view closed meanwhile: what it read is gone, and so is this answer.
+            guard let self, var fetched = self.fetchedReplyThreads[rootId], fetched.opening == opening else { return }
+            fetched.isLoading = false
+            switch result {
+            case let .success(page):
+                let read = Set(fetched.replies.map(\.id))
+                fetched.replies += page.replies.filter { !read.contains($0.id) }
+                fetched.hasMore = page.hasMore && !page.replies.isEmpty
+            case let .failure(error):
+                if error.chatRejection?.status == 404 {
+                    fetched.serverLacksRead = true
+                } else {
+                    fetched.failure = error
+                }
+            }
+            self.fetchedReplyThreads[rootId] = fetched
+            // The index holds the thread's replies. Announced here, `messages` did not change.
+            self.objectWillChange.send()
+            self.arrangeMessages()
+        }
+    }
+
+    /// Poppin: why the last page of older replies of the thread `rootId` starts could not be
+    /// read (Jackie's tick of 2027-01-02, "A failed read says why"); nil while none failed. A
+    /// server from before the read is no failure: nothing is said there.
+    public func replyThreadOlderRepliesFailure(_ rootId: MessageId) -> Error? {
+        fetchedReplyThreads[rootId]?.failure
+    }
+
+    /// Poppin: reads the page of older replies that failed again.
+    public func retryOlderReplies(ofThread rootId: MessageId) {
+        guard var fetched = fetchedReplyThreads[rootId], fetched.failure != nil, !fetched.isLoading else { return }
+        fetched.failure = nil
+        fetchedReplyThreads[rootId] = fetched
+        loadOlderReplies(ofThread: rootId)
+        // The line that said why gives way to the loading bubbles. `messages` did not change.
+        objectWillChange.send()
+    }
+
+    /// The open's own page: the reply view stands on a thread the list holds only a part of
+    /// and nothing was read of it yet. Asked when the reply view opens and whenever the index
+    /// is rebuilt, because the server's count of a thread can come after the view opened.
+    private func readOpenThreadsFirstPage() {
+        guard let target = quotedMessage else { return }
+        let rootId = replyThreads.rootId(of: target.id)
+        guard fetchedReplyThreads[rootId] == nil else { return }
+        loadOlderReplies(ofThread: rootId)
+    }
+
+    /// The reply view closed: the replies read for it are dropped, and the index with them.
+    private func forgetFetchedReplies() {
+        replyViewOpenings += 1
+        guard !fetchedReplyThreads.isEmpty else { return }
+        fetchedReplyThreads.removeAll()
+        arrangeMessages()
+    }
+
     @Published public var redirectingUserId: String?
     @Published public var messagesGroupingInfo = [String: [String]]()
     @Published public var currentSnapshot: UIImage? {
@@ -516,12 +648,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
         didSet {
             if oldValue != nil && quotedMessage == nil {
                 disableDateIndicator = true
+                // Poppin: the reply view closed. What it read of a thread from the server goes.
+                forgetFetchedReplies()
             }
             // Poppin: a reply and an edit never run together. Every way into a reply (the
             // menu, a swipe, a tap on an original or on "1 Reply") ends an edit in progress,
             // so the send cannot be taken for the edit.
             if utils.messageListConfig.replyThreadEnabled, quotedMessage != nil, editedMessage != nil {
                 editedMessage = nil
+            }
+            if quotedMessage != nil {
+                readOpenThreadsFirstPage()
             }
         }
     }
