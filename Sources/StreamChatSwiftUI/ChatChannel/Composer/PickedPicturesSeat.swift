@@ -53,6 +53,13 @@ struct PickedPicturesSeat: View {
     /// The room over the thumbnails, and the room under them down to the next row.
     var topRoom: CGFloat
     var gap: CGFloat
+    /// Poppin (2027-01-02): how far inside the seat the first thumbnail rests, and the last one
+    /// from the other side: the words' inset. The seat is as wide as the box, so a thumbnail
+    /// that scrolls out leaves under the box's outline, the same on both sides (Jackie,
+    /// 2027-01-01: "the cut on the right and left is not even"). Until then the seat stood
+    /// inside the box's side room: its row ended at the words' inset on the left and at the
+    /// send arrow's seat on the right.
+    var sideRoom: CGFloat
     var onDiscardAttachment: (String) -> Void
 
     /// The pictures last held: the seat draws them while it folds.
@@ -71,7 +78,11 @@ struct PickedPicturesSeat: View {
         let room = topRoom + AddedImageAttachmentsView.side + gap
         ZStack(alignment: .top) {
             if !shown.isEmpty {
-                AddedImageAttachmentsView(images: shown, onDiscardAttachment: onDiscardAttachment)
+                AddedImageAttachmentsView(
+                    images: shown,
+                    onDiscardAttachment: onDiscardAttachment,
+                    sideRoom: sideRoom
+                )
                     .blur(radius: gone && !reduceMotion ? PickedPicturesMotion.leaveBlur : 0)
                     .opacity(gone ? 0 : 1)
                     // They leave on their own short curve, and stand again at once when a send

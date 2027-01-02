@@ -121,10 +121,7 @@ public struct PhotoAttachmentCell: View {
             ZStack {
                 if imageSelected(asset.localIdentifier) {
                     TopRightView {
-                        Image(uiImage: images.checkmarkFilled)
-                            .renderingMode(.template)
-                            .scaledToFit()
-                            .applyDefaultIconOverlayStyle()
+                        PickedPhotoTick()
                     }
                 }
                 
@@ -175,5 +172,33 @@ public struct PhotoAttachmentCell: View {
                 loading = false
             }
         }
+    }
+}
+
+/// Poppin (2027-01-02): the tick of a photo that is in the message.
+///
+/// Jackie, 2027-01-01, of the chat's photo grid: "when you select the photos could you make the
+/// checkmark look more clear or bigger". Until then it was the system's check circle at its own
+/// size, about 20 pt, in one flat white: a bright photo swallowed it. The tick is a disc in the
+/// chat's colour with a white check, a white ring and a shadow, so it reads on any photo.
+struct PickedPhotoTick: View {
+    @Injected(\.colors) private var colors
+
+    /// The disc's side, and its room from the photo's corner.
+    static let side: CGFloat = 28
+    static let room: CGFloat = 6
+
+    var body: some View {
+        Image(systemName: "checkmark")
+            .font(.system(size: 14, weight: .bold))
+            .foregroundColor(.white)
+            .frame(width: Self.side, height: Self.side)
+            .background(Circle().fill(colors.tintColor))
+            .overlay(Circle().strokeBorder(Color.white, lineWidth: 2))
+            .shadow(color: Color.black.opacity(0.45), radius: 3, y: 1)
+            .padding(Self.room)
+            // A decoration takes no touch: a tap on the tick reaches the photo under it, which
+            // takes the photo out of the message again.
+            .allowsHitTesting(false)
     }
 }

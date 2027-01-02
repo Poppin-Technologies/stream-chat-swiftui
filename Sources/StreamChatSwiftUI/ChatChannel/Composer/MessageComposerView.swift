@@ -505,15 +505,19 @@ public struct ComposerInputView<Factory: ViewFactory>: View, KeyboardReadable {
         leaving: viewModel.photosLeaving,
         topRoom: inputPaddingsConfig.vertical,
         gap: addedFileURLs.isEmpty ? PickedPicturesMotion.rowGap + inputPaddingsConfig.vertical : 0,
+        sideRoom: inputPaddingsConfig.leading,
         onDiscardAttachment: removeAttachmentWithId
       )
       // A body of its own in a Debug build, as the composer's other parts are (`StackIsland`).
       StackIsland { boxRows }
+        // Poppin (2027-01-02): the box's side room stands around its rows only. The seat of the
+        // picked pictures over them is as wide as the box, so a thumbnail is cut by the box's
+        // own outline, the same on both sides (`PickedPicturesSeat.sideRoom`).
+        .padding(.leading, inputPaddingsConfig.leading)
+        // Poppin (2026-12-13): in the card the words take the whole row, and a row under them, as
+        // tall as one line, holds the leading and the trailing view (ComposerExpansion.swift).
+        .padding(.trailing, expanded ? inputPaddingsConfig.leading : inputPaddingsConfig.trailing)
     }
-    .padding(.leading, inputPaddingsConfig.leading)
-    // Poppin (2026-12-13): in the card the words take the whole row, and a row under them, as
-    // tall as one line, holds the leading and the trailing view (ComposerExpansion.swift).
-    .padding(.trailing, expanded ? inputPaddingsConfig.leading : inputPaddingsConfig.trailing)
     .padding(.bottom, expanded ? TextSizeConstants.minimumHeight : 0)
     // Poppin (2026-11-30): one line of the app's own inside the box, over everything in it and
     // as wide as the box (Send Later's time pill, as Apple Messages draws it). What that line
