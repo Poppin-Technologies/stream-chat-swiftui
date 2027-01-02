@@ -719,14 +719,21 @@ public struct MessageListView<Factory: ViewFactory>: View, KeyboardReadable {
     /// entry, so nobody stands under it.
     private static func readersPlaces(in messages: LazyCachedMapCollection<ChatMessage>) -> [MessageId: MessageReadersPlace] {
         var newestBubbleAt = [UserId: Date]()
+        var newestBubbleSeq = [UserId: Int64]()
         for message in messages where isBubble(message) && newestBubbleAt[message.author.id] == nil {
             newestBubbleAt[message.author.id] = message.createdAt
+            newestBubbleSeq[message.author.id] = message.seq
         }
         var places = [MessageId: MessageReadersPlace]()
-        var newerBubbleAt: Date?
+        var newerBubble: ChatMessage?
         for message in messages where isBubble(message) {
-            places[message.id] = MessageReadersPlace(newerBubbleAt: newerBubbleAt, newestBubbleAt: newestBubbleAt)
-            newerBubbleAt = message.createdAt
+            places[message.id] = MessageReadersPlace(
+                newerBubbleAt: newerBubble?.createdAt,
+                newestBubbleAt: newestBubbleAt,
+                newerBubbleSeq: newerBubble?.seq ?? 0,
+                newestBubbleSeq: newestBubbleSeq
+            )
+            newerBubble = message
         }
         return places
     }
