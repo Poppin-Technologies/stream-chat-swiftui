@@ -21,6 +21,11 @@ import SwiftUI
 /// and older replies are missing from the count. `cut` names those messages, the model asks
 /// the server about them (`ChatChannelViewModel.askAboutCutReplyThreads`) and hands the
 /// answer back as `told`: the thread's real first message and its exact number of replies.
+///
+/// A chat that stands open further up (2027-01-01): while the loaded messages do not reach
+/// the chat's newest one, newer replies of a loaded thread may lie under them. `below` names
+/// the loaded first messages of such threads, the model asks about them in the same request,
+/// and their count is the server's until the list reaches the newest message again.
 public struct ReplyThreads {
 
     /// The loaded messages by id.
@@ -38,6 +43,10 @@ public struct ReplyThreads {
     /// each with how many loaded replies end there: what the server is asked about. The
     /// number is the ask's signature, it changes when a reply of that thread comes or goes.
     public private(set) var cut: [MessageId: Int] = [:]
+    /// The loaded first messages that have loaded replies, each with how many, while the
+    /// loaded messages do not reach the chat's newest one: newer replies may lie under them,
+    /// so the server is asked about these too. Empty once the list reaches the newest message.
+    public private(set) var below: [MessageId: Int] = [:]
     /// The server's count of a thread's replies, by the thread's first message.
     private var toldCount: [MessageId: Int] = [:]
 
@@ -46,8 +55,10 @@ public struct ReplyThreads {
     /// - Parameters:
     ///   - messages: the conversation's loaded messages, newest first (as the list holds them).
     ///   - told: what the server said of threads that start above the loaded messages, by the
-    ///     message that was asked about (a key of an earlier index's `cut`).
-    public init(messages: [ChatMessage], told: [MessageId: ChatReplyThread] = [:]) {
+    ///     message that was asked about (a key of an earlier index's `cut` or `below`).
+    ///   - reachesNewest: false while the loaded messages end above the chat's newest one (the
+    ///     chat stands at a first unread message further up, or around a message jumped to).
+    public init(messages: [ChatMessage], told: [MessageId: ChatReplyThread] = [:], reachesNewest: Bool = true) {
         var quotedIdOf = [MessageId: MessageId]()
         for message in messages {
             loaded[message.id] = message
@@ -97,6 +108,13 @@ public struct ReplyThreads {
                     }
                     toldCount[root] = max(toldCount[root] ?? 0, thread.replyCount)
                 }
+            } else if !reachesNewest {
+                // The thread's first message is loaded, the chat's newest ones are not: the
+                // server's word on this thread counts the replies under the loaded messages too.
+                below[root, default: 0] += 1
+                if let thread = told[root] ?? known, thread.rootId == root {
+                    toldCount[root] = max(toldCount[root] ?? 0, thread.replyCount)
+                }
             }
             rootOf[message.id] = root
             repliesOf[root, default: []].append(message)
@@ -143,8 +161,9 @@ public struct ReplyThreads {
     }
 
     /// How many replies lead back to this message; 0 for a message that is itself a reply.
-    /// The loaded ones, and for a thread that starts above the loaded messages the server's
-    /// own count once it answered (never fewer than the list holds).
+    /// The loaded ones, and for a thread that starts above the loaded messages, or whose newer
+    /// replies lie under them, the server's own count once it answered (never fewer than the
+    /// list holds).
     public func replyCount(of messageId: MessageId) -> Int {
         max(repliesOf[messageId]?.count ?? 0, toldCount[messageId] ?? 0)
     }

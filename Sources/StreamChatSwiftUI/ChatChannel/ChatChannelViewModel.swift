@@ -414,7 +414,11 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     private func arrangeMessages() {
         // Rebuilt before the grouping, which reads which rows are replies.
         replyThreads = utils.messageListConfig.replyThreadEnabled
-            ? ReplyThreads(messages: Array(messages), told: toldReplyThreads)
+            ? ReplyThreads(
+                messages: Array(messages),
+                told: toldReplyThreads,
+                reachesNewest: isMessageThread || channelController.reachesNewestMessage
+            )
             : ReplyThreads()
         if utils.messageListConfig.groupMessages {
             groupMessages()
@@ -432,13 +436,17 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// when the server answers about a thread (`askAboutCutReplyThreads` announces that itself).
     public private(set) var replyThreads = ReplyThreads()
 
-    /// Poppin: what the server said of reply threads that start above the loaded messages, by
-    /// the message that was asked about.
+    /// Poppin: what the server said of reply threads that start above the loaded messages, or
+    /// whose newer replies lie under them, by the message that was asked about.
     private var toldReplyThreads: [MessageId: ChatReplyThread] = [:]
     /// The messages asked about, each with how many loaded replies led to it at the ask
     /// (`ReplyThreads.cut`). A message is asked about again only when that number changes,
     /// so a failed ask is not repeated.
     private var askedReplyThreads: [MessageId: Int] = [:]
+    /// The loaded first messages asked about while the chat stood open further up, each with
+    /// how many loaded replies it had at the ask (`ReplyThreads.below`). Forgotten once the
+    /// list reaches the chat's newest message, so a later jump asks afresh.
+    private var askedBelowReplyThreads: [MessageId: Int] = [:]
     /// The server reads this many messages of one request.
     private static let replyThreadsPerAsk = 10
 
@@ -451,15 +459,30 @@ open class ChatChannelViewModel: ObservableObject, MessagesDataSource {
     /// nothing. Until the answer a row shows what it showed before: the message its reply
     /// quotes and the loaded count. A server from before the read answers 404 and the rows
     /// stay that way.
+    ///
+    /// A chat that stands open further up (his tick of 2027-01-01, "Exact count after a jump"):
+    /// while the loaded messages do not reach the chat's newest one, a loaded first message
+    /// with loaded replies is asked about in the same request, because newer replies may lie
+    /// under the loaded messages. It is asked again when a page changes its loaded replies.
     private func askAboutCutReplyThreads() {
         guard utils.messageListConfig.replyThreadEnabled, !isMessageThread else { return }
-        let asking = replyThreads.cut
-            .filter { askedReplyThreads[$0.key] != $0.value }
-            .sorted { $0.key < $1.key }
-            .prefix(Self.replyThreadsPerAsk)
+        let below = replyThreads.below
+        if channelController.reachesNewestMessage, !askedBelowReplyThreads.isEmpty {
+            askedBelowReplyThreads.removeAll()
+        }
+        let cut = replyThreads.cut.filter { askedReplyThreads[$0.key] != $0.value }
+        let under = below.filter { askedBelowReplyThreads[$0.key] != $0.value }
+        // A thread that starts above comes first: its row names another message until the answer.
+        let asking = Array((cut.keys.sorted() + under.keys.sorted()).prefix(Self.replyThreadsPerAsk))
         guard !asking.isEmpty else { return }
-        asking.forEach { askedReplyThreads[$0.key] = $0.value }
-        channelController.loadReplyThreads(of: asking.map(\.key)) { [weak self] result in
+        for id in asking {
+            if let count = cut[id] {
+                askedReplyThreads[id] = count
+            } else {
+                askedBelowReplyThreads[id] = under[id]
+            }
+        }
+        channelController.loadReplyThreads(of: asking) { [weak self] result in
             guard let self, case let .success(threads) = result, !threads.isEmpty else { return }
             threads.forEach { self.toldReplyThreads[$0.messageId] = $0 }
             // The index, and the runs that read it: two replies whose chains ended on two
