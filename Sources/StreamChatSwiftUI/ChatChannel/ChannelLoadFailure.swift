@@ -30,8 +30,10 @@ public enum ChannelLoadFailure: Equatable {
     /// the backend's neutral copy ("This chat isn't available") for the app to toast; a GET 404
     /// and a retired row carry none, so the app pops in silence and nothing says why.
     case gone(ChatRejection)
-    /// Anything else: membership, decode, transport, unknown.
-    case generic
+    /// Anything else: no answer came, a refusal, an answer nobody could read, not known. Carries
+    /// the engine's rejection when the error was the engine's: the built-in state says what it
+    /// tells of the cause (`Cause`).
+    case generic(ChatRejection?)
 
     /// The engine retired the channel under an open screen (`EntityChange.remove`): no wire
     /// rejection to carry, so a bare 404 with no copy, which keeps the app's handler silent.
@@ -40,14 +42,19 @@ public enum ChannelLoadFailure: Equatable {
     }
 
     public static func classify(_ error: Error) -> ChannelLoadFailure {
-        guard let rejection = error.chatRejection else { return .generic }
-        if rejection.isOffline { return .offline }
+        guard let rejection = error.chatRejection else { return .generic(nil) }
+        // A connection lost on the way is not "no internet": iOS reports it on a network that
+        // still stands too (`ChatRejection.sentence`). It is told as no answer, as the app's
+        // vocabulary tells it (`TransportFailure` in PoppinModels).
+        if rejection.isOffline, rejection.networkCode != NSURLErrorNetworkConnectionLost {
+            return .offline
+        }
         if rejection.isRateLimited { return .cooldown(rejection) }
         if rejection.isServerBusy { return .busy }
         if rejection.kind == .server, rejection.status == 404, !rejection.isAuthRejected {
             return .gone(rejection)
         }
-        return .generic
+        return .generic(rejection)
     }
 
     /// Asked with a line the server wrote for people: true when it says nothing. The app sets it
@@ -73,8 +80,15 @@ public enum ChannelLoadFailure: Equatable {
             // Only when the app's handler did not pop: the backend's copy when it sent one that
             // says something, else its DM-create 404 wording, no reason given.
             return Self.said(rejection.display) ?? "This chat isn't available"
-        case .generic:
-            return "Couldn't load this conversation"
+        case let .generic(rejection):
+            switch Cause(rejection) {
+            case .unreached:
+                return "Couldn't reach Poppin"
+            case let .said(line, _):
+                return line
+            case .unreadable, .unknown:
+                return "Couldn't load this conversation"
+            }
         }
     }
 
@@ -87,8 +101,17 @@ public enum ChannelLoadFailure: Equatable {
             return "Try again when you are back online."
         case .busy:
             return "Try again in a moment."
-        case .generic:
-            return nil
+        case let .generic(rejection):
+            switch Cause(rejection) {
+            case .unreached:
+                return "Try again in a moment."
+            case let .said(_, second):
+                return second
+            case .unreadable:
+                return "The app couldn't read the answer."
+            case .unknown:
+                return nil
+            }
         }
     }
 
@@ -103,5 +126,45 @@ public enum ChannelLoadFailure: Equatable {
     private static func secondLine(of rejection: ChatRejection) -> String? {
         if !rejection.display.isEmpty, said(rejection.display) == nil { return nil }
         return said(rejection.subDisplay)
+    }
+
+    /// What a `generic` failure's rejection tells of the cause, in the app's vocabulary
+    /// (`FailureWhy` in PoppinModels, which this package cannot import). What it does not tell
+    /// is not known, and the words for that claim no cause.
+    private enum Cause {
+        /// No answer came: a timeout, a host that was not reached, a connection lost on the way.
+        case unreached
+        /// The server's own words for people: its first line and, where it has one, its second.
+        case said(String, String?)
+        /// An answer came and the app could not read it.
+        case unreadable
+        case unknown
+
+        init(_ rejection: ChatRejection?) {
+            guard let rejection else {
+                self = .unknown
+                return
+            }
+            switch rejection.kind {
+            case .offline:
+                // Only a lost connection comes here as `generic` (`classify`).
+                self = .unreached
+            case .transport:
+                // A call that was given up was not unreachable.
+                self = rejection.networkCode == NSURLErrorCancelled ? .unknown : .unreached
+            case .server:
+                // A rejection at the door (a session that ended, a banned account) says nothing
+                // of this chat, and the app answers it everywhere at once.
+                if !rejection.isAuthRejected, let line = ChannelLoadFailure.said(rejection.display) {
+                    self = .said(line, ChannelLoadFailure.secondLine(of: rejection))
+                } else {
+                    self = .unknown
+                }
+            case .decoding:
+                self = .unreadable
+            case .other:
+                self = .unknown
+            }
+        }
     }
 }
