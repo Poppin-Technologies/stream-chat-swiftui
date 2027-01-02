@@ -50,19 +50,29 @@ public enum ChannelLoadFailure: Equatable {
         return .generic
     }
 
+    /// Asked with a line the server wrote for people: true when it says nothing. The app sets it
+    /// once at launch to its ONE list of such lines (`FailureWhy.saidLine` in PoppinModels, which
+    /// this package cannot import): an empty line, and the server's default line, which it can
+    /// send on a 4xx and which says only that something broke. Called on the main thread.
+    /// Unset, only an empty line says nothing.
+    public static var saysNothing: (String) -> Bool = {
+        $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Headline of the built-in error state.
     public var title: String {
         switch self {
         case let .cooldown(rejection):
-            return rejection.display.isEmpty ? "Messaging is temporarily paused" : rejection.display
+            return Self.said(rejection.display) ?? "Messaging is temporarily paused"
         case .offline:
-            return "You're offline"
+            // The engine's and the app's words for no network (`ChatRejection.offlineSentence`).
+            return "No internet"
         case .busy:
             return "Poppin is busy right now"
         case let .gone(rejection):
-            // Only when the app's handler did not pop: the backend's copy when it sent one, else
-            // its DM-create 404 wording, no reason given.
-            return rejection.display.isEmpty ? "This chat isn't available" : rejection.display
+            // Only when the app's handler did not pop: the backend's copy when it sent one that
+            // says something, else its DM-create 404 wording, no reason given.
+            return Self.said(rejection.display) ?? "This chat isn't available"
         case .generic:
             return "Couldn't load this conversation"
         }
@@ -71,16 +81,27 @@ public enum ChannelLoadFailure: Equatable {
     /// Second line of the built-in error state; nil when the headline says it all.
     public var subtitle: String? {
         switch self {
-        case let .cooldown(rejection):
-            return rejection.subDisplay.isEmpty ? nil : rejection.subDisplay
+        case let .cooldown(rejection), let .gone(rejection):
+            return Self.secondLine(of: rejection)
         case .offline:
-            return "Check your connection and try again."
+            return "Try again when you are back online."
         case .busy:
             return "Try again in a moment."
-        case let .gone(rejection):
-            return rejection.subDisplay.isEmpty ? nil : rejection.subDisplay
         case .generic:
             return nil
         }
+    }
+
+    /// A line the server wrote, where it says something (`saysNothing`), else nil.
+    private static func said(_ line: String) -> String? {
+        saysNothing(line) ? nil : line
+    }
+
+    /// A rejection's second line. It is left out with a first line that said nothing: under
+    /// this state's own headline it would be the other half of the server's default (its
+    /// "Contact admin" line). A rejection with no first line keeps its second.
+    private static func secondLine(of rejection: ChatRejection) -> String? {
+        if !rejection.display.isEmpty, said(rejection.display) == nil { return nil }
+        return said(rejection.subDisplay)
     }
 }
